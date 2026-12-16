@@ -26,9 +26,11 @@ jobs:
 
       - name: Generate Watercolor Treble Clef Icon
         run: |
+          pip install pillow
           mkdir -p assets
-          python3 -c '
+          python3 - << 'EOF'
           from PIL import Image, ImageDraw, ImageFilter
+
           W, H = 1024, 1024
           img = Image.new("RGBA", (W, H), (255, 255, 255, 255))
           splash = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -42,23 +44,27 @@ jobs:
 
           d = ImageDraw.Draw(img)
           for offset in [-22, 0, 22]:
-              pts = [(140, 530+offset), (360, 460+offset), (660, 550+offset), (884, 480+offset)]
+              pts = [(140, 530 + offset), (360, 460 + offset), (660, 550 + offset), (884, 480 + offset)]
               d.line(pts, fill=(90, 100, 120, 140), width=4)
 
-          # Treble Clef stylized curves (Blue top -> Crimson Red body -> Amber curl)
           d.arc((455, 170, 565, 390), start=190, end=70, fill=(25, 118, 210, 255), width=36)
           d.line([(512, 180), (512, 810)], fill=(180, 30, 90, 255), width=34)
           d.arc((350, 380, 660, 690), start=80, end=290, fill=(229, 9, 20, 255), width=40)
           d.arc((420, 470, 640, 680), start=270, end=140, fill=(198, 40, 40, 255), width=36)
           d.arc((420, 735, 525, 845), start=0, end=270, fill=(25, 118, 210, 255), width=34)
 
-          # Floating musical notes
-          for (nx, ny, col) in [(365, 290, (229,9,20,255)), (710, 450, (30,136,229,255)), (810, 410, (255,143,0,255)), (250, 620, (30,136,229,255))]:
-              d.ellipse((nx-22, ny-15, nx+22, ny+15), fill=col)
-              d.line([(nx+18, ny), (nx+18, ny-95)], fill=col, width=10)
+          notes = [
+              (365, 290, (229, 9, 20, 255)),
+              (710, 450, (30, 136, 229, 255)),
+              (810, 410, (255, 143, 0, 255)),
+              (250, 620, (30, 136, 229, 255)),
+          ]
+          for nx, ny, col in notes:
+              d.ellipse((nx - 22, ny - 15, nx + 22, ny + 15), fill=col)
+              d.line([(nx + 18, ny), (nx + 18, ny - 95)], fill=col, width=10)
 
           img.convert("RGB").save("assets/icon.png", "PNG")
-          '
+          EOF
 
       - name: Generate Android wrapper, set app name to Muzix & apply icon
         run: |
@@ -76,3 +82,4 @@ jobs:
         with:
           name: muzix-release
           path: build/app/outputs/flutter-apk/app-release.apk
+          
