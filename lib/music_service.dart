@@ -8,6 +8,10 @@ class Song {
   final String album;
   final String imageUrl;
   final String streamUrl;
+  final Map<String, String> qualityUrls;
+  final int durationSec;
+  final int playCount;
+  String? localPath;
 
   Song({
     required this.id,
@@ -16,7 +20,20 @@ class Song {
     required this.album,
     required this.imageUrl,
     required this.streamUrl,
+    this.qualityUrls = const {},
+    this.durationSec = 0,
+    this.playCount = 0,
+    this.localPath,
   });
+
+  bool get isDownloaded => localPath != null && localPath!.isNotEmpty;
+
+  String getStreamForQuality(String quality) {
+    if (qualityUrls.containsKey(quality) && qualityUrls[quality]!.isNotEmpty) {
+      return qualityUrls[quality]!;
+    }
+    return streamUrl;
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -25,6 +42,10 @@ class Song {
         'album': album,
         'imageUrl': imageUrl,
         'streamUrl': streamUrl,
+        'qualityUrls': qualityUrls,
+        'durationSec': durationSec,
+        'playCount': playCount,
+        'localPath': localPath,
       };
 
   factory Song.fromSavedJson(Map<String, dynamic> json) => Song(
@@ -34,6 +55,10 @@ class Song {
         album: json['album'] ?? '',
         imageUrl: json['imageUrl'] ?? '',
         streamUrl: json['streamUrl'] ?? '',
+        qualityUrls: Map<String, String>.from(json['qualityUrls'] ?? {}),
+        durationSec: json['durationSec'] ?? 0,
+        playCount: json['playCount'] ?? 0,
+        localPath: json['localPath'],
       );
 
   factory Song.fromApiJson(Map<String, dynamic> json) {
@@ -43,17 +68,21 @@ class Song {
     }
 
     String audio = '';
+    final Map<String, String> qMap = {};
     if (json['downloadUrl'] is List && (json['downloadUrl'] as List).isNotEmpty) {
       final urls = json['downloadUrl'] as List;
-      final preferred = urls.firstWhere(
-        (u) => u['quality'] == '320kbps' || u['quality'] == '160kbps',
-        orElse: () => urls.last,
-      );
-      audio = preferred['url'] ?? preferred['link'] ?? '';
+      for (final u in urls) {
+        final q = u['quality']?.toString() ?? '';
+        final link = u['url']?.toString() ?? u['link']?.toString() ?? '';
+        if (q.isNotEmpty && link.isNotEmpty) {
+          qMap[q] = link;
+        }
+      }
+      audio = qMap['320kbps'] ?? qMap['160kbps'] ?? qMap.values.last;
     }
 
     String artistName = 'Unknown Artist';
-    if (json['artists'] != null && json['artists']['primary'] is List) {
+    if (json['artists'] is Map && json['artists']['primary'] is List) {
       final primary = json['artists']['primary'] as List;
       if (primary.isNotEmpty) {
         artistName = primary.map((a) => a['name']).join(', ');
@@ -67,6 +96,9 @@ class Song {
       albumName = json['album']['name']?.toString() ?? '';
     }
 
+    final dur = int.tryParse(json['duration']?.toString() ?? '0') ?? 0;
+    final plays = int.tryParse(json['playCount']?.toString() ?? '0') ?? 0;
+
     return Song(
       id: json['id']?.toString() ?? '',
       title: _cleanHtml(json['name']?.toString() ?? 'Unknown Title'),
@@ -74,6 +106,9 @@ class Song {
       album: _cleanHtml(albumName),
       imageUrl: img,
       streamUrl: audio,
+      qualityUrls: qMap,
+      durationSec: dur,
+      playCount: plays,
     );
   }
 
@@ -91,23 +126,62 @@ class MusicService {
     'https://jiosaavn-api-privatecvc2.vercel.app',
   ];
 
-  Future<List<Song>> searchSongs(String query, {int limit = 20}) async {
-    if (query.trim().isEmpty) return [];
+  static const List<String> _nonMusicKeywords = [
+    'podcast',
+    'audiobook',
+    'audio book',
+    'episode',
+    'ep.',
+    'chapter',
+    'story',
+    'stories',
+    'summary',
+    'interview',
+    'speech',
+    'lecture',
+    'meditation',
+    'sleep sounds',
+    'asmr',
+    'dialogue',
+    'ringtone',
+  ];
+
+  static const List<String> _derivativeKeywords = [
+    'slowed',
+    'reverb',
+    'lofi',
+    'lo-fi',
+    '8d',
+    'karaoke',
+    'instrumental',
+    'ringtone',
+    'cover',
+    'mashup',
+    'remix',
+    'nightcore',
+    'sped up',
+  ];
+
+  Future<List<Song>> searchSongs(String query, {int limit = 25}) async {
+    final cleanQuery = query.trim();
+    if (cleanQuery.isEmpty) return [];
 
     for (final baseUrl in _baseUrls) {
       try {
         final uri = Uri.parse(
-            '$baseUrl/search/songs?query=${Uri.encodeComponent(query)}&limit=$limit');
+            '$baseUrl/search/songs?query=${Uri.encodeComponent(cleanQuery)}&limit=35');
         final response = await http.get(uri).timeout(const Duration(seconds: 8));
 
         if (response.statusCode == 200) {
           final decoded = jsonDecode(response.body);
           final results = decoded['data']?['results'] as List?;
           if (results != null && results.isNotEmpty) {
-            return results
+            final parsed = results
                 .map((item) => Song.fromApiJson(item))
                 .where((s) => s.streamUrl.isNotEmpty)
                 .toList();
+
+            return _filterAndRankOriginalSongs(parsed, cleanQuery, limit);
           }
         }
       } catch (_) {
@@ -115,5 +189,55 @@ class MusicService {
       }
     }
     return [];
+  }
+
+  List<Song> _filterAndRankOriginalSongs(
+      List<Song> songs, String query, int limit) {
+    final qLower = query.toLowerCase();
+    final userWantsDerivative =
+        _derivativeKeywords.any((kw) => qLower.contains(kw));
+
+    final musicOnly = songs.where((song) {
+      final combined =
+          '${song.title} ${song.album}${song.artist}'.toLowerCase();
+      if (_nonMusicKeywords.any((kw) => combined.contains(kw))) {
+        return false;
+      }
+      if (song.durationSec > 720) {
+        return false;
+      }
+      return true;
+    }).toList();
+
+    int scoreSong(Song s) {
+      int score = 0;
+      final tLower = s.title.toLowerCase().trim();
+      final baseTitle = tLower.split('(').first.split('-').first.trim();
+
+      if (tLower == qLower || baseTitle == qLower) {
+        score += 1000;
+      } else if (baseTitle.startsWith(qLower)) {
+        score += 600;
+      } else if (tLower.contains(qLower)) {
+        score += 350;
+      }
+
+      if (tLower.contains('from "') || tLower.contains('original')) {
+        score += 150;
+      }
+
+      if (!userWantsDerivative) {
+        final combined = '${s.title}${s.album}'.toLowerCase();
+        if (_derivativeKeywords.any((kw) => combined.contains(kw))) {
+          score -= 700;
+        }
+      }
+
+      score += (s.playCount ~/ 100000).clamp(0, 250);
+      return score;
+    }
+
+    musicOnly.sort((a, b) => scoreSong(b).compareTo(scoreSong(a)));
+    return musicOnly.take(limit).toList();
   }
 }
