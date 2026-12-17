@@ -30,11 +30,16 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
-            mkdir -p android/app
             echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > android/app/muzix-release-key.jks
             ls -lh android/app/muzix-release-key.jks
           else
             echo "KEYSTORE_BASE64 secret is not set; using debug signing fallback."
+          fi
+
+      - name: Ensure Android Project Files Exist
+        run: |
+          if [ ! -f "android/app/src/main/AndroidManifest.xml" ]; then
+            flutter create --platforms=android --org com.muzix.app .
           fi
 
       - name: Configure Android Manifest & AudioService
