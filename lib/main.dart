@@ -1,25 +1,32 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
-import 'package:just_audio_background/just_audio_background.dart';
-import 'package:audio_session/audio_session.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'music_service.dart';
 import 'lyrics_service.dart';
+import 'music_service.dart';
+import 'muzix_audio_handler.dart';
 import 'muzix_theme_and_loader.dart';
+
+late final MuzixAudioHandler _audioHandler;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await JustAudioBackground.init(
-    androidNotificationChannelId: 'com.muzix.app.channel.audio',
-    androidNotificationChannelName: 'Muzix Playback',
-    androidNotificationOngoing: true,
-    androidShowNotificationBadge: true,
+  _audioHandler = await AudioService.init(
+    builder: () => MuzixAudioHandler(),
+    config: const AudioServiceConfig(
+      androidNotificationChannelId: 'com.muzix.app.channel.audio',
+      androidNotificationChannelName: 'Muzix Playback',
+      androidNotificationOngoing: true,
+      androidShowNotificationBadge: true,
+      androidStopForegroundOnPause: true,
+    ),
   );
   runApp(const MuzixApp());
 }
