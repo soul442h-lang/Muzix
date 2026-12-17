@@ -19,10 +19,40 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+        
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
+
+           - name: Generate Keystore (One-Time)
+        if: ${{ vars.GENERATE_KEYSTORE == 'true' }}
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          keytool -genkeypair -v \
+            -keystore muzix-release-key.jks \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias "${KEY_ALIAS:-muzix}" \
+            -storepass "$KEYSTORE_PASSWORD" \
+            -keypass "$KEY_PASSWORD" \
+            -dname "CN=Muzix, OU=Mobile, O=Muzix, L=Nitte, S=Karnataka, C=IN"
+          echo "=== COPY THIS INTO SECRET KEYSTORE_BASE64 ==="
+          base64 -w 0 muzix-release-key.jks
+          echo ""
+          echo "=============================================="
+
+      - name: Upload Keystore Backup Artifact
+        if: ${{ vars.GENERATE_KEYSTORE == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: muzix-keystore-backup
+          path: muzix-release-key.jks
 
       - name: Generate Watercolor Treble Clef Icon
         run: |
