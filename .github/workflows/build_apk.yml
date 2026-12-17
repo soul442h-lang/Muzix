@@ -18,15 +18,11 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-
-        
-
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-
-           - name: Generate Keystore (One-Time)
+      - name: Generate Keystore (One-Time)
         if: ${{ vars.GENERATE_KEYSTORE == 'true' }}
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
