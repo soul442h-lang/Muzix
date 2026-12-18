@@ -14,18 +14,19 @@ import 'music_service.dart';
 import 'muzix_audio_handler.dart';
 import 'muzix_theme_and_loader.dart';
 
+final AudioPlayer _sharedPlayer = AudioPlayer();
 late final MuzixAudioHandler _audioHandler;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   _audioHandler = await AudioService.init(
-    builder: () => MuzixAudioHandler(),
+    builder: () => MuzixAudioHandler(_sharedPlayer),
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'com.muzix.app.channel.audio',
       androidNotificationChannelName: 'Muzix Playback',
       androidNotificationOngoing: true,
       androidShowNotificationBadge: true,
-      androidStopForegroundOnPause: true,
+      androidStopForegroundOnPause: false,
     ),
   );
   runApp(const MuzixApp());
@@ -62,14 +63,13 @@ class SpotifyShell extends StatefulWidget {
 class _SpotifyShellState extends State<SpotifyShell> {
   final MusicService _musicService = MusicService();
   final LyricsService _lyricsService = LyricsService();
-  final AudioPlayer _player = AudioPlayer();
+  final AudioPlayer _player = _sharedPlayer;
   final TextEditingController _searchController = TextEditingController();
 
   int _selectedTab = 0;
   String _selectedChip = 'All';
   String _libraryFilter = 'All';
 
-  // User Customization Settings (From Screen Recording + New Upgrades)
   bool _amoledBlack = true;
   bool _dataSaverImages = false;
   bool _loadLastSessionOnStart = true;
@@ -84,18 +84,15 @@ class _SpotifyShellState extends State<SpotifyShell> {
   int _crossfadeSeconds = 3;
   double _currentVolume = 1.0;
 
-  // Home Sections & Session History
   List<Song> _lastSessionSongs = [];
   List<Song> _trendingSongs = [];
   List<Song> _madeForYou = [];
   List<Song> _chillMix = [];
   bool _homeLoading = true;
 
-  // Search State
   List<Song> _searchResults = [];
   bool _searchLoading = false;
 
-  // Library & Wrapped Stats
   List<Song> _savedSongs = [];
   final Set<String> _downloadingIds = {};
   int _totalListeningSeconds = 0;
@@ -104,7 +101,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
   Map<String, int> _artistPlayCounts = {};
   Timer? _statsTimer;
 
-  // Active Queue & Player State
   List<Song> _queue = [];
   int _currentIndex = -1;
   bool _isPlaying = false;
@@ -120,9 +116,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
           ? _queue[_currentIndex]
           : null;
 
-  Color get _bgColor =>
-      _amoledBlack ? Colors.black : const Color(0xFF121212);
-
+  Color get _bgColor => _amoledBlack ? Colors.black : const Color(0xFF121212);
   Color get _cardColor =>
       _amoledBlack ? const Color(0xFF141418) : const Color(0xFF222228);
 
@@ -144,6 +138,16 @@ class _SpotifyShellState extends State<SpotifyShell> {
     });
   }
 
+  MediaItem _toMediaItem(Song song) => MediaItem(
+        id: song.id,
+        album: song.album.isNotEmpty ? song.album : 'Muzix',
+        title: song.title,
+        artist: song.artist,
+        duration:
+            song.durationSec > 0 ? Duration(seconds: song.durationSec) : null,
+        artUri: song.imageUrl.isNotEmpty ? Uri.parse(song.imageUrl) : null,
+      );
+
   Future<void> _initAudio() async {
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.music());
@@ -160,7 +164,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
     _player.currentIndexStream.listen((idx) {
       if (mounted && idx != null && idx >= 0 && idx < _queue.length) {
         setState(() => _currentIndex = idx);
-        _recordTrackPlay(_queue[idx]);
+        final activeSong = _queue[idx];
+        _audioHandler.setActiveMediaItem(_toMediaItem(activeSong));
+        _recordTrackPlay(activeSong);
       }
     });
 
@@ -238,9 +244,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
     }
 
     final rawSession = prefs.getStringList('last_session_v1') ?? [];
-    final loadedSession = rawSession
-        .map((e) => Song.fromSavedJson(jsonDecode(e)))
-        .toList();
+    final loadedSession =
+        rawSession.map((e) => Song.fromSavedJson(jsonDecode(e))).toList();
 
     if (mounted) {
       setState(() {
@@ -285,7 +290,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
     await prefs.setString(
         'wrapped_artist_counts', jsonEncode(_artistPlayCounts));
   }
-    Future<void> _persistSavedSongs() async {
+
+  Future<void> _persistSavedSongs() async {
     final prefs = await SharedPreferences.getInstance();
     final encoded = _savedSongs.map((s) => jsonEncode(s.toJson())).toList();
     await prefs.setStringList('saved_songs_v2', encoded);
@@ -370,6 +376,56 @@ class _SpotifyShellState extends State<SpotifyShell> {
     }
   }
 
+  Future<void> _deleteDownload(Song song) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete downloaded song?'),
+        content: Text(
+          'Remove "${song.title}" from offline storage? You can download it again later.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final localPath = _getLocalPath(song.id) ?? song.localPath;
+    if (_currentSong?.id == song.id) {
+      await _player.stop();
+    }
+
+    if (localPath != null && localPath.isNotEmpty) {
+      final file = File(localPath);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    }
+
+    setState(() {
+      song.localPath = null;
+      final idx = _savedSongs.indexWhere((s) => s.id == song.id);
+      if (idx != -1) {
+        _savedSongs[idx].localPath = null;
+      }
+    });
+    await _persistSavedSongs();
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Deleted "${song.title}"')),
+      );
+    }
+  }
+
   Future<void> _loadHomeData() async {
     setState(() => _homeLoading = true);
     final results = await Future.wait([
@@ -401,13 +457,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
   AudioSource _buildAudioSource(Song song) {
     final savedLocal = _getLocalPath(song.id) ?? song.localPath;
-    final tag = MediaItem(
-      id: song.id,
-      album: song.album.isNotEmpty ? song.album : 'Muzix',
-      title: song.title,
-      artist: song.artist,
-      artUri: song.imageUrl.isNotEmpty ? Uri.parse(song.imageUrl) : null,
-    );
+    final tag = _toMediaItem(song);
 
     if (savedLocal != null && File(savedLocal).existsSync()) {
       return AudioSource.file(savedLocal, tag: tag);
@@ -432,6 +482,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
         children: _queue.map(_buildAudioSource).toList(),
       );
       await _player.setAudioSource(playlist, initialIndex: index);
+      await _audioHandler.setActiveMediaItem(_toMediaItem(_queue[index]));
       await _player.play();
       _recordTrackPlay(_queue[index]);
     } catch (e) {
@@ -459,7 +510,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
   @override
   void dispose() {
     _statsTimer?.cancel();
-    _player.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -521,9 +571,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
       ),
     );
   }
-
-  // ==================== TAB 1: SPOTIFY HOME + LAST SESSION ====================
-  Widget _buildHomeTab() {
+    Widget _buildHomeTab() {
     final chips = ['All', 'Music', 'Trending', 'Pop'];
     return SafeArea(
       child: RefreshIndicator(
@@ -555,18 +603,14 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Muzix ♪',
-                      style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.white60,
-                          fontWeight: FontWeight.w600),
-                    ),
-                    Text(
-                      _greetingText(),
-                      style: const TextStyle(
-                          fontSize: 22, fontWeight: FontWeight.bold),
-                    ),
+                    const Text('Muzix ♪',
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.white60,
+                            fontWeight: FontWeight.w600)),
+                    Text(_greetingText(),
+                        style: const TextStyle(
+                            fontSize: 22, fontWeight: FontWeight.bold)),
                   ],
                 ),
               ],
@@ -598,7 +642,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                       ),
                       child: Text(
                         chip,
-                        style: TextStyle(
+                        style: const TextStyle(
                           color: Colors.white,
                           fontWeight: FontWeight.w700,
                           fontSize: 13,
@@ -697,10 +741,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          title,
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-        ),
+        Text(title,
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
         const SizedBox(height: 12),
         SizedBox(
           height: 195,
@@ -754,7 +796,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
       ],
     );
   }
-    // ==================== TAB 2: SMART MUSIC SEARCH ====================
+
   Widget _buildSearchTab() {
     final genres = [
       {'title': 'Bollywood', 'query': 'Bollywood Hits 2026', 'color': 0xFFE50914},
@@ -766,17 +808,14 @@ class _SpotifyShellState extends State<SpotifyShell> {
       {'title': '90s Hits', 'query': '90s Bollywood Hits', 'color': 0xFFD84315},
       {'title': 'Party', 'query': 'Dance Party Songs', 'color': 0xFF283593},
     ];
-
     return SafeArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 14, 16, 10),
-            child: Text(
-              'Search Music',
-              style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
-            ),
+            child: Text('Search Music',
+                style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -813,14 +852,15 @@ class _SpotifyShellState extends State<SpotifyShell> {
           Expanded(
             child: _searchLoading
                 ? const Center(
-                    child: MuzixLoader(size: 68, label: 'Finding original tracks...'),
+                    child: MuzixLoader(
+                        size: 68, label: 'Finding original tracks...'),
                   )
                 : _searchResults.isNotEmpty
                     ? ListView.builder(
                         padding: const EdgeInsets.only(bottom: 98),
                         itemCount: _searchResults.length,
-                        itemBuilder: (context, index) =>
-                            _buildSongTile(_searchResults, index),
+                        itemBuilder: (c, i) =>
+                            _buildSongTile(_searchResults, i),
                       )
                     : GridView.builder(
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 98),
@@ -864,12 +904,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
     );
   }
 
-  // ==================== TAB 3: LIBRARY + MUZIX WRAPPED CARD ====================
   Widget _buildLibraryTab() {
     final displayedList = _libraryFilter == 'Downloaded'
         ? _savedSongs.where((s) => s.isDownloaded).toList()
         : _savedSongs;
-
     return SafeArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -878,21 +916,18 @@ class _SpotifyShellState extends State<SpotifyShell> {
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
             child: Row(
               children: [
-                const Text(
-                  'Your Library',
-                  style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
-                ),
+                const Text('Your Library',
+                    style:
+                        TextStyle(fontSize: 25, fontWeight: FontWeight.bold)),
                 const Spacer(),
                 TextButton.icon(
                   onPressed: _showMuzixWrappedDialog,
                   icon: const Icon(Icons.auto_graph,
                       color: MuzixColors.warmAmber, size: 20),
-                  label: const Text(
-                    'Wrapped',
-                    style: TextStyle(
-                        color: MuzixColors.warmAmber,
-                        fontWeight: FontWeight.bold),
-                  ),
+                  label: const Text('Wrapped',
+                      style: TextStyle(
+                          color: MuzixColors.warmAmber,
+                          fontWeight: FontWeight.bold)),
                 ),
                 if (displayedList.isNotEmpty)
                   IconButton(
@@ -920,11 +955,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
                         color: selected ? null : _cardColor,
                         borderRadius: BorderRadius.circular(18),
                       ),
-                      child: Text(
-                        filter,
-                        style: const TextStyle(
-                            color: Colors.white, fontWeight: FontWeight.w600),
-                      ),
+                      child: Text(filter,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600)),
                     ),
                   ),
                 );
@@ -945,11 +979,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Saved & Offline Music',
-                      style:
-                          TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                    ),
+                    const Text('Saved & Offline Music',
+                        style: TextStyle(
+                            fontSize: 17, fontWeight: FontWeight.bold)),
                     Text(
                       '${_savedSongs.length} saved • ${_savedSongs.where((s) => s.isDownloaded).length} offline',
                       style:
@@ -971,8 +1003,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 : ListView.builder(
                     padding: const EdgeInsets.only(bottom: 98),
                     itemCount: displayedList.length,
-                    itemBuilder: (context, index) =>
-                        _buildSongTile(displayedList, index),
+                    itemBuilder: (c, i) => _buildSongTile(displayedList, i),
                   ),
           ),
         ],
@@ -981,23 +1012,17 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   void _showMuzixWrappedDialog() {
-    String topSong = 'Play more songs to unlock!';
-    if (_songPlayCounts.isNotEmpty) {
-      final topId = _songPlayCounts.entries
-          .reduce((a, b) => a.value >= b.value ? a : b)
-          .key;
-      topSong = _songTitlesCache[topId] ?? 'Top Track';
-    }
-
-    String topArtist = 'None yet';
-    if (_artistPlayCounts.isNotEmpty) {
-      topArtist = _artistPlayCounts.entries
-          .reduce((a, b) => a.value >= b.value ? a : b)
-          .key;
-    }
-
+    String topSong = _songPlayCounts.isNotEmpty
+        ? (_songTitlesCache[
+                _songPlayCounts.entries.reduce((a, b) => a.value >= b.value ? a : b).key] ??
+            'Top Track')
+        : 'Play more songs to unlock!';
+    String topArtist = _artistPlayCounts.isNotEmpty
+        ? _artistPlayCounts.entries
+            .reduce((a, b) => a.value >= b.value ? a : b)
+            .key
+        : 'None yet';
     final mins = (_totalListeningSeconds / 60).ceil();
-
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
@@ -1013,21 +1038,16 @@ class _SpotifyShellState extends State<SpotifyShell> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'MUZIX WRAPPED',
-                style: TextStyle(
-                  fontSize: 13,
-                  letterSpacing: 2,
-                  fontWeight: FontWeight.w900,
-                  color: Colors.white70,
-                ),
-              ),
+              const Text('MUZIX WRAPPED',
+                  style: TextStyle(
+                      fontSize: 13,
+                      letterSpacing: 2,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white70)),
               const SizedBox(height: 12),
-              Text(
-                '$mins Minutes Listened',
-                style:
-                    const TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
-              ),
+              Text('$mins Minutes Listened',
+                  style: const TextStyle(
+                      fontSize: 26, fontWeight: FontWeight.bold)),
               const SizedBox(height: 16),
               const Text('TOP SONG',
                   style: TextStyle(fontSize: 11, color: Colors.white70)),
@@ -1035,7 +1055,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                   style: const TextStyle(
                       fontSize: 15, fontWeight: FontWeight.bold)),
               const SizedBox(height: 12),
-              const Text('TOP ARTIST',
+                            const Text('TOP ARTIST',
                   style: TextStyle(fontSize: 11, color: Colors.white70)),
               Text(topArtist,
                   style: const TextStyle(
@@ -1057,187 +1077,180 @@ class _SpotifyShellState extends State<SpotifyShell> {
     );
   }
 
-  // ==================== TAB 4: SETTINGS (ALL RECORDING OPTIONS) ====================
-  Widget _buildSettingsTab() {
-    return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 98),
-        children: [
-          const Text('Settings',
-              style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 14),
-          _sectionHeader('Appearance & Theme'),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.crimsonRed,
-            title: const Text('AMOLED Pitch-Black Background'),
-            subtitle: const Text('Pure #000000 dark mode'),
-            value: _amoledBlack,
-            onChanged: (v) {
-              setState(() => _amoledBlack = v);
-              _saveSetting('amoledBlack', v);
-            },
-          ),
-          _sectionHeader('Audio, Crossfade & Data Saver'),
-          ListTile(
-            title: const Text('Streaming & Download Quality'),
-            subtitle: Text('Current: $_streamQuality'),
-            trailing: DropdownButton<String>(
-              value: _streamQuality,
-              dropdownColor: const Color(0xFF1E1E24),
-              items: ['96kbps', '160kbps', '320kbps']
-                  .map((q) => DropdownMenuItem(value: q, child: Text(q)))
-                  .toList(),
+  Widget _buildSettingsTab() => SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 98),
+          children: [
+            const Text('Settings',
+                style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+            _sectionHeader('Appearance & Theme'),
+            SwitchListTile(
+              activeThumbColor: MuzixColors.crimsonRed,
+              title: const Text('AMOLED Pitch-Black Background'),
+              subtitle: const Text('Pure #000000 dark mode'),
+              value: _amoledBlack,
               onChanged: (v) {
-                if (v != null) {
-                  setState(() => _streamQuality = v);
-                  _saveSetting('streamQuality', v);
+                setState(() => _amoledBlack = v);
+                _saveSetting('amoledBlack', v);
+              },
+            ),
+            _sectionHeader('Audio, Crossfade & Data Saver'),
+            ListTile(
+              title: const Text('Streaming & Download Quality'),
+              subtitle: Text('Current: $_streamQuality'),
+              trailing: DropdownButton<String>(
+                value: _streamQuality,
+                dropdownColor: const Color(0xFF1E1E24),
+                items: ['96kbps', '160kbps', '320kbps']
+                    .map((q) => DropdownMenuItem(value: q, child: Text(q)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) {
+                    setState(() => _streamQuality = v);
+                    _saveSetting('streamQuality', v);
+                  }
+                },
+              ),
+            ),
+            ListTile(
+              title: Text('Smooth Crossfade (${_crossfadeSeconds}s)'),
+              subtitle: Slider(
+                activeColor: MuzixColors.cobaltBlue,
+                min: 0,
+                max: 8,
+                divisions: 8,
+                value: _crossfadeSeconds.toDouble(),
+                onChanged: (v) {
+                  setState(() => _crossfadeSeconds = v.toInt());
+                  _saveSetting('crossfadeSeconds', v.toInt());
+                },
+              ),
+            ),
+            SwitchListTile(
+              activeThumbColor: MuzixColors.cobaltBlue,
+              title: const Text('Data Saver Mode'),
+              subtitle: const Text('Use less mobile data for cover images'),
+              value: _dataSaverImages,
+              onChanged: (v) {
+                setState(() => _dataSaverImages = v);
+                _saveSetting('dataSaverImages', v);
+              },
+            ),
+            _sectionHeader('Player & Gestures'),
+            SwitchListTile(
+              activeThumbColor: MuzixColors.crimsonRed,
+              title: const Text('Load Last Session on App Start'),
+              value: _loadLastSessionOnStart,
+              onChanged: (v) {
+                setState(() => _loadLastSessionOnStart = v);
+                _saveSetting('loadLastSessionOnStart', v);
+              },
+            ),
+            SwitchListTile(
+              activeThumbColor: MuzixColors.crimsonRed,
+              title: const Text('Replay Song on Skip Previous'),
+              value: _replayOnSkipPrev,
+              onChanged: (v) {
+                setState(() => _replayOnSkipPrev = v);
+                _saveSetting('replayOnSkipPrev', v);
+              },
+            ),
+            SwitchListTile(
+              activeThumbColor: MuzixColors.cobaltBlue,
+              title: const Text('Swipe Artwork to Skip Tracks'),
+              value: _coverSwipeGestures,
+              onChanged: (v) {
+                setState(() => _coverSwipeGestures = v);
+                _saveSetting('coverSwipeGestures', v);
+              },
+            ),
+            SwitchListTile(
+              activeThumbColor: MuzixColors.cobaltBlue,
+              title: const Text('Vertical Swipe on Cover for Volume'),
+              value: _coverVerticalVolume,
+              onChanged: (v) {
+                setState(() => _coverVerticalVolume = v);
+                _saveSetting('coverVerticalVolume', v);
+              },
+            ),
+            _sectionHeader('Mini-Player Customization'),
+            SwitchListTile(
+              activeThumbColor: MuzixColors.warmAmber,
+              title: const Text('Compact Dense Mini-Player'),
+              value: _miniDense,
+              onChanged: (v) {
+                setState(() => _miniDense = v);
+                _saveSetting('miniDense', v);
+              },
+            ),
+            SwitchListTile(
+              activeThumbColor: MuzixColors.warmAmber,
+              title: const Text('Show Download Button on Mini-Player'),
+              value: _miniShowDownload,
+              onChanged: (v) {
+                setState(() => _miniShowDownload = v);
+                _saveSetting('miniShowDownload', v);
+              },
+            ),
+            SwitchListTile(
+              activeThumbColor: MuzixColors.warmAmber,
+              title: const Text('Show Heart Button on Mini-Player'),
+              value: _miniShowLike,
+              onChanged: (v) {
+                setState(() => _miniShowLike = v);
+                _saveSetting('miniShowLike', v);
+              },
+            ),
+            SwitchListTile(
+              activeThumbColor: MuzixColors.warmAmber,
+              title: const Text('Show Next Button on Mini-Player'),
+              value: _miniShowNext,
+              onChanged: (v) {
+                setState(() => _miniShowNext = v);
+                _saveSetting('miniShowNext', v);
+              },
+            ),
+            _sectionHeader('Backup & Restore'),
+            ListTile(
+              leading:
+                  const Icon(Icons.copy_all, color: MuzixColors.cobaltBlue),
+              title: const Text('Copy Library & Settings Backup (JSON)'),
+              onTap: () async {
+                await Clipboard.setData(ClipboardData(
+                    text: jsonEncode({
+                  'savedSongs': _savedSongs.map((s) => s.toJson()).toList(),
+                  'quality': _streamQuality,
+                  'crossfade': _crossfadeSeconds,
+                })));
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                        content: Text('Backup JSON copied to clipboard')),
+                  );
                 }
               },
             ),
-          ),
-          ListTile(
-            title: Text('Smooth Crossfade (${_crossfadeSeconds}s)'),
-            subtitle: Slider(
-              activeColor: MuzixColors.cobaltBlue,
-              min: 0,
-              max: 8,
-              divisions: 8,
-              value: _crossfadeSeconds.toDouble(),
-              onChanged: (v) {
-                setState(() => _crossfadeSeconds = v.toInt());
-                _saveSetting('crossfadeSeconds', v.toInt());
-              },
-            ),
-          ),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.cobaltBlue,
-            title: const Text('Data Saver Mode'),
-            subtitle: const Text('Use less mobile data for cover images'),
-            value: _dataSaverImages,
-            onChanged: (v) {
-              setState(() => _dataSaverImages = v);
-              _saveSetting('dataSaverImages', v);
-            },
-          ),
-          _sectionHeader('Player & Gestures'),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.crimsonRed,
-            title: const Text('Load Last Session on App Start'),
-            value: _loadLastSessionOnStart,
-            onChanged: (v) {
-              setState(() => _loadLastSessionOnStart = v);
-              _saveSetting('loadLastSessionOnStart', v);
-            },
-          ),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.crimsonRed,
-            title: const Text('Replay Song on Skip Previous'),
-            value: _replayOnSkipPrev,
-            onChanged: (v) {
-              setState(() => _replayOnSkipPrev = v);
-              _saveSetting('replayOnSkipPrev', v);
-            },
-          ),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.cobaltBlue,
-            title: const Text('Swipe Artwork to Skip Tracks'),
-            value: _coverSwipeGestures,
-            onChanged: (v) {
-              setState(() => _coverSwipeGestures = v);
-              _saveSetting('coverSwipeGestures', v);
-            },
-          ),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.cobaltBlue,
-            title: const Text('Vertical Swipe on Cover for Volume'),
-            value: _coverVerticalVolume,
-            onChanged: (v) {
-              setState(() => _coverVerticalVolume = v);
-              _saveSetting('coverVerticalVolume', v);
-            },
-          ),
-          _sectionHeader('Mini-Player Customization'),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.warmAmber,
-            title: const Text('Compact Dense Mini-Player'),
-            value: _miniDense,
-            onChanged: (v) {
-              setState(() => _miniDense = v);
-              _saveSetting('miniDense', v);
-            },
-          ),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.warmAmber,
-            title: const Text('Show Download Button on Mini-Player'),
-            value: _miniShowDownload,
-            onChanged: (v) {
-              setState(() => _miniShowDownload = v);
-              _saveSetting('miniShowDownload', v);
-            },
-          ),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.warmAmber,
-            title: const Text('Show Heart Button on Mini-Player'),
-            value: _miniShowLike,
-            onChanged: (v) {
-              setState(() => _miniShowLike = v);
-              _saveSetting('miniShowLike', v);
-            },
-          ),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.warmAmber,
-            title: const Text('Show Next Button on Mini-Player'),
-            value: _miniShowNext,
-            onChanged: (v) {
-              setState(() => _miniShowNext = v);
-              _saveSetting('miniShowNext', v);
-            },
-          ),
-          _sectionHeader('Backup & Restore'),
-          ListTile(
-            leading: const Icon(Icons.copy_all, color: MuzixColors.cobaltBlue),
-            title: const Text('Copy Library & Settings Backup (JSON)'),
-            onTap: () async {
-              final data = jsonEncode({
-                'savedSongs': _savedSongs.map((s) => s.toJson()).toList(),
-                'quality': _streamQuality,
-                'crossfade': _crossfadeSeconds,
-              });
-              await Clipboard.setData(ClipboardData(text: data));
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Backup JSON copied to clipboard')),
-                );
-              }
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _sectionHeader(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 14, bottom: 4),
-      child: Text(
-        title.toUpperCase(),
-        style: const TextStyle(
-          fontSize: 12,
-          letterSpacing: 1.2,
-          fontWeight: FontWeight.bold,
-          color: MuzixColors.cobaltBlue,
+          ],
         ),
-      ),
-    );
-  }
+      );
+
+  Widget _sectionHeader(String title) => Padding(
+        padding: const EdgeInsets.only(top: 14, bottom: 4),
+        child: Text(
+          title.toUpperCase(),
+          style: const TextStyle(
+            fontSize: 12,
+            letterSpacing: 1.2,
+            fontWeight: FontWeight.bold,
+            color: MuzixColors.cobaltBlue,
+          ),
+        ),
+      );
 
   Widget _buildSongTile(List<Song> list, int index) {
     final song = list[index];
-    final isSelected = _currentSong?.id == song.id;
-    final liked = _isLiked(song);
     final downloaded = _getLocalPath(song.id) != null || song.isDownloaded;
     final downloading = _downloadingIds.contains(song.id);
-
     return ListTile(
       leading: ClipRRect(
         borderRadius: BorderRadius.circular(6),
@@ -1249,7 +1262,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontWeight: FontWeight.w600,
-          color: isSelected ? MuzixColors.warmAmber : Colors.white,
+          color:
+              _currentSong?.id == song.id ? MuzixColors.warmAmber : Colors.white,
         ),
       ),
       subtitle: Row(
@@ -1278,17 +1292,19 @@ class _SpotifyShellState extends State<SpotifyShell> {
             IconButton(
               icon: Icon(
                 downloaded
-                    ? Icons.check_circle
+                    ? Icons.delete_outline
                     : Icons.download_for_offline_outlined,
-                color: downloaded ? MuzixColors.cobaltBlue : Colors.white54,
+                color: downloaded ? MuzixColors.crimsonRed : Colors.white54,
                 size: 22,
               ),
-              onPressed: () => _downloadSong(song),
+              tooltip: downloaded ? 'Delete download' : 'Download offline',
+              onPressed: () =>
+                  downloaded ? _deleteDownload(song) : _downloadSong(song),
             ),
           IconButton(
             icon: Icon(
-              liked ? Icons.favorite : Icons.favorite_border,
-              color: liked ? MuzixColors.crimsonRed : Colors.white54,
+              _isLiked(song) ? Icons.favorite : Icons.favorite_border,
+              color: _isLiked(song) ? MuzixColors.crimsonRed : Colors.white54,
               size: 22,
             ),
             onPressed: () => _toggleLike(song),
@@ -1299,23 +1315,20 @@ class _SpotifyShellState extends State<SpotifyShell> {
     );
   }
 
-  // ==================== CUSTOMIZABLE FLOATING MINI-PLAYER ====================
   Widget _buildFloatingMiniPlayer() {
     final song = _currentSong!;
     final progress = _duration.inMilliseconds > 0
         ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
         : 0.0;
     final downloaded = _getLocalPath(song.id) != null || song.isDownloaded;
-
     return GestureDetector(
       onTap: _openFullPlayerSheet,
       child: Container(
         decoration: BoxDecoration(
           color: const Color(0xFF1C1C22),
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: MuzixColors.cobaltBlue.withValues(alpha: 0.35),
-          ),
+          border:
+              Border.all(color: MuzixColors.cobaltBlue.withValues(alpha: 0.35)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1334,20 +1347,16 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          song.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 13),
-                        ),
-                        Text(
-                          song.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: Colors.white70, fontSize: 11),
-                        ),
+                        Text(song.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 13)),
+                        Text(song.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 11)),
                       ],
                     ),
                   ),
@@ -1355,14 +1364,16 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     IconButton(
                       icon: Icon(
                         downloaded
-                            ? Icons.check_circle
+                            ? Icons.delete_outline
                             : Icons.download_for_offline_outlined,
                         color: downloaded
-                            ? MuzixColors.cobaltBlue
+                            ? MuzixColors.crimsonRed
                             : Colors.white70,
                         size: 20,
                       ),
-                      onPressed: () => _downloadSong(song),
+                      onPressed: () => downloaded
+                          ? _deleteDownload(song)
+                          : _downloadSong(song),
                     ),
                   if (_miniShowLike)
                     IconButton(
@@ -1410,8 +1421,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 value: progress,
                 minHeight: 2.5,
                 backgroundColor: Colors.white12,
-                valueColor: const AlwaysStoppedAnimation<Color>(
-                    MuzixColors.crimsonRed),
+                valueColor:
+                    const AlwaysStoppedAnimation<Color>(MuzixColors.crimsonRed),
               ),
             ),
           ],
@@ -1420,341 +1431,99 @@ class _SpotifyShellState extends State<SpotifyShell> {
     );
   }
 
-  // ==================== FULL-SCREEN PLAYER + VISUALIZER + SYNCED LYRICS ====================
   void _openFullPlayerSheet() {
     bool showLyricsView = false;
     LyricsResult? lyricsData;
     bool loadingLyrics = false;
     String? loadedLyricsSongId;
-
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            return StreamBuilder<Duration>(
-              stream: _player.positionStream,
-              builder: (context, snapshot) {
-                final song = _currentSong;
-                if (song == null) return const SizedBox.shrink();
-                final pos = snapshot.data ?? _position;
-                final isDownloaded =
-                    _getLocalPath(song.id) != null || song.isDownloaded;
-
-                if (showLyricsView &&
-                    !loadingLyrics &&
-                    loadedLyricsSongId != song.id) {
-                  loadingLyrics = true;
-                  loadedLyricsSongId = song.id;
-                  _lyricsService
-                      .fetchLyrics(song.title, song.artist)
-                      .then((res) {
-                    if (context.mounted) {
-                      setModalState(() {
-                        lyricsData = res;
-                        loadingLyrics = false;
-                      });
-                    }
+      builder: (context) => StatefulBuilder(
+        builder: (context, setModalState) => StreamBuilder<Duration>(
+          stream: _player.positionStream,
+          builder: (context, snapshot) {
+            final song = _currentSong;
+            if (song == null) return const SizedBox.shrink();
+            final pos = snapshot.data ?? _position;
+            final isDownloaded =
+                _getLocalPath(song.id) != null || song.isDownloaded;
+            if (showLyricsView &&
+                !loadingLyrics &&
+                loadedLyricsSongId != song.id) {
+              loadingLyrics = true;
+              loadedLyricsSongId = song.id;
+              _lyricsService
+                  .fetchLyrics(song.title, song.artist)
+                  .then((res) {
+                if (context.mounted) {
+                  setModalState(() {
+                    lyricsData = res;
+                    loadingLyrics = false;
                   });
                 }
-
-                return Container(
-                  height: MediaQuery.of(context).size.height * 0.94,
-                  padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color(0xFF1A237E),
-                        Color(0xFF3B0D18),
-                        Color(0xFF0A0A0E),
-                      ],
-                    ),
-                    borderRadius:
-                        BorderRadius.vertical(top: Radius.circular(22)),
-                  ),
-                  child: Column(
+              });
+            }
+            return Container(
+              height: MediaQuery.of(context).size.height * 0.94,
+              padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0xFF1A237E),
+                    Color(0xFF3B0D18),
+                    Color(0xFF0A0A0E),
+                  ],
+                ),
+                borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.keyboard_arrow_down,
-                                size: 32),
-                            onPressed: () => Navigator.pop(context),
-                          ),
-                          Text(
-                            isDownloaded ? 'PLAYING OFFLINE' : 'NOW PLAYING',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              letterSpacing: 1.8,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white70,
-                            ),
-                          ),
-                          Row(
-                            children: [
-                              IconButton(
-                                icon: Icon(
-                                  Icons.lyrics_outlined,
-                                  color: showLyricsView
-                                      ? MuzixColors.warmAmber
-                                      : Colors.white,
-                                ),
-                                onPressed: () => setModalState(
-                                    () => showLyricsView = !showLyricsView),
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  isDownloaded
-                                      ? Icons.check_circle
-                                      : Icons.download_for_offline_outlined,
-                                  color: isDownloaded
-                                      ? MuzixColors.cobaltBlue
-                                      : Colors.white,
-                                ),
-                                onPressed: () async {
-                                  await _downloadSong(song);
-                                  setModalState(() {});
-                                },
-                              ),
-                            ],
-                          ),
-                        ],
+                      IconButton(
+                        icon: const Icon(Icons.keyboard_arrow_down, size: 32),
+                        onPressed: () => Navigator.pop(context),
                       ),
-                      const SizedBox(height: 10),
-
-                      // Center Area: Either Synced Lyrics OR Interactive Beat-Reactive Artwork
-                      Expanded(
-                        child: showLyricsView
-                            ? _buildLyricsPane(
-                                loadingLyrics, lyricsData, pos, setModalState)
-                            : Center(
-                                child: GestureDetector(
-                                  onDoubleTap: () async {
-                                    await _toggleLike(song);
-                                    setModalState(() {});
-                                  },
-                                  onHorizontalDragEnd: (details) async {
-                                    if (!_coverSwipeGestures) return;
-                                    final vx = details.primaryVelocity ?? 0;
-                                    if (vx < -250 && _player.hasNext) {
-                                      await _player.seekToNext();
-                                    } else if (vx > 250 &&
-                                        _player.hasPrevious) {
-                                      await _player.seekToPrevious();
-                                    }
-                                    setModalState(() {});
-                                  },
-                                  onVerticalDragUpdate: (details) async {
-                                    if (!_coverVerticalVolume) return;
-                                    _currentVolume = (_currentVolume -
-                                            details.delta.dy * 0.005)
-                                        .clamp(0.0, 1.0);
-                                    await _player.setVolume(_currentVolume);
-                                  },
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.all(4),
-                                        decoration: BoxDecoration(
-                                          borderRadius:
-                                              BorderRadius.circular(18),
-                                          gradient: _isPlaying
-                                              ? MuzixColors.brandGradient
-                                              : null,
-                                          boxShadow: _isPlaying
-                                              ? [
-                                                  BoxShadow(
-                                                    color: MuzixColors
-                                                        .crimsonRed
-                                                        .withValues(alpha: 0.4),
-                                                    blurRadius: 24,
-                                                  ),
-                                                ]
-                                              : [],
-                                        ),
-                                        child: ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(14),
-                                          child:
-                                              _albumImage(song.imageUrl, 260),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 18),
-                                      MuzixBeatVisualizer(
-                                          isPlaying: _isPlaying),
-                                    ],
-                                  ),
-                                ),
-                              ),
+                      Text(
+                        isDownloaded ? 'PLAYING OFFLINE' : 'NOW PLAYING',
+                        style: const TextStyle(
+                            fontSize: 12,
+                            letterSpacing: 1.8,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white70),
                       ),
-
-                      const SizedBox(height: 10),
                       Row(
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  song.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontSize: 21,
-                                      fontWeight: FontWeight.bold),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  song.artist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontSize: 14, color: Colors.white70),
-                                ),
-                              ],
-                            ),
-                          ),
                           IconButton(
-                            iconSize: 30,
                             icon: Icon(
-                              _isLiked(song)
-                                  ? Icons.favorite
-                                  : Icons.favorite_border,
-                              color: _isLiked(song)
+                              Icons.lyrics_outlined,
+                              color: showLyricsView
+                                  ? MuzixColors.warmAmber
+                                  : Colors.white,
+                            ),
+                            onPressed: () => setModalState(
+                                () => showLyricsView = !showLyricsView),
+                          ),
+                          IconButton(
+                            icon: Icon(
+                              isDownloaded
+                                  ? Icons.delete_outline
+                                  : Icons.download_for_offline_outlined,
+                              color: isDownloaded
                                   ? MuzixColors.crimsonRed
                                   : Colors.white,
                             ),
                             onPressed: () async {
-                              await _toggleLike(song);
-                              setModalState(() {});
-                            },
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      SliderTheme(
-                        data: SliderTheme.of(context).copyWith(
-                          thumbShape: const RoundSliderThumbShape(
-                              enabledThumbRadius: 6),
-                          trackHeight: 3.5,
-                        ),
-                        child: Slider(
-                          activeColor: MuzixColors.crimsonRed,
-                          inactiveColor: Colors.white24,
-                          min: 0,
-                          max: _duration.inMilliseconds > 0
-                              ? _duration.inMilliseconds.toDouble()
-                              : 1.0,
-                          value: pos.inMilliseconds
-                              .clamp(
-                                  0,
-                                  _duration.inMilliseconds > 0
-                                      ? _duration.inMilliseconds
-                                      : 1)
-                              .toDouble(),
-                          onChanged: (val) => _player
-                              .seek(Duration(milliseconds: val.toInt())),
-                        ),
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(_formatDuration(pos),
-                              style: const TextStyle(
-                                  fontSize: 12, color: Colors.white60)),
-                          Text(_formatDuration(_duration),
-                              style: const TextStyle(
-                                  fontSize: 12, color: Colors.white60)),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          IconButton(
-                            icon: Icon(
-                              Icons.shuffle,
-                              color: _isShuffle
-                                  ? MuzixColors.cobaltBlue
-                                  : Colors.white70,
-                            ),
-                            onPressed: () async {
-                              final next = !_isShuffle;
-                              await _player.setShuffleModeEnabled(next);
-                              setState(() => _isShuffle = next);
-                              setModalState(() {});
-                            },
-                          ),
-                          IconButton(
-                            iconSize: 38,
-                            icon: const Icon(Icons.skip_previous_rounded),
-                            onPressed: () async {
-                              if (_replayOnSkipPrev && pos.inSeconds > 3) {
-                                await _player.seek(Duration.zero);
-                              } else if (_player.hasPrevious) {
-                                await _player.seekToPrevious();
+                              if (isDownloaded) {
+                                await _deleteDownload(song);
                               } else {
-                                await _player.seek(Duration.zero);
+                                await _downloadSong(song);
                               }
-                              setModalState(() {});
-                            },
-                          ),
-                          GestureDetector(
-                            onTap: () {
-                              _isPlaying ? _player.pause() : _player.play();
-                              setModalState(() {});
-                            },
-                            child: Container(
-                              width: 66,
-                              height: 66,
-                              decoration: const BoxDecoration(
-                                gradient: MuzixColors.brandGradient,
-                                shape: BoxShape.circle,
-                              ),
-                              child: _isBuffering
-                                  ? const Center(child: MuzixLoader(size: 32))
-                                  : Icon(
-                                      _isPlaying
-                                          ? Icons.pause_rounded
-                                          : Icons.play_arrow_rounded,
-                                      color: Colors.white,
-                                      size: 40,
-                                    ),
-                            ),
-                          ),
-                          IconButton(
-                            iconSize: 38,
-                            icon: const Icon(Icons.skip_next_rounded),
-                            onPressed: () async {
-                              if (_player.hasNext) {
-                                await _player.seekToNext();
-                              }
-                              setModalState(() {});
-                            },
-                          ),
-                          IconButton(
-                            icon: Icon(
-                              _loopMode == LoopMode.one
-                                  ? Icons.repeat_one
-                                  : Icons.repeat,
-                              color: _loopMode != LoopMode.off
-                                  ? MuzixColors.crimsonRed
-                                  : Colors.white70,
-                            ),
-                            onPressed: () async {
-                              final nextMode = _loopMode == LoopMode.off
-                                  ? LoopMode.all
-                                  : (_loopMode == LoopMode.all
-                                      ? LoopMode.one
-                                      : LoopMode.off);
-                              await _player.setLoopMode(nextMode);
-                              setState(() => _loopMode = nextMode);
                               setModalState(() {});
                             },
                           ),
@@ -1762,41 +1531,230 @@ class _SpotifyShellState extends State<SpotifyShell> {
                       ),
                     ],
                   ),
-                );
-              },
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: showLyricsView
+                        ? _buildLyricsPane(loadingLyrics, lyricsData, pos)
+                        : Center(
+                            child: GestureDetector(
+                              onDoubleTap: () async {
+                                await _toggleLike(song);
+                                setModalState(() {});
+                              },
+                              onHorizontalDragEnd: (d) async {
+                                if (!_coverSwipeGestures) return;
+                                final vx = d.primaryVelocity ?? 0;
+                                if (vx < -250 && _player.hasNext) {
+                                  await _player.seekToNext();
+                                } else if (vx > 250 && _player.hasPrevious) {
+                                  await _player.seekToPrevious();
+                                }
+                                setModalState(() {});
+                              },
+                              onVerticalDragUpdate: (d) async {
+                                if (!_coverVerticalVolume) return;
+                                _currentVolume = (_currentVolume -
+                                        d.delta.dy * 0.005)
+                                    .clamp(0.0, 1.0);
+                                await _player.setVolume(_currentVolume);
+                              },
+                              child: Column(
+                                                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(18),
+                                      gradient: _isPlaying
+                                          ? MuzixColors.brandGradient
+                                          : null,
+                                    ),
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(14),
+                                      child: _albumImage(song.imageUrl, 260),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 18),
+                                  MuzixBeatVisualizer(isPlaying: _isPlaying),
+                                ],
+                              ),
+                            ),
+                          ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(song.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 21, fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 4),
+                            Text(song.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 14, color: Colors.white70)),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        iconSize: 30,
+                        icon: Icon(
+                          _isLiked(song)
+                              ? Icons.favorite
+                              : Icons.favorite_border,
+                          color: _isLiked(song)
+                              ? MuzixColors.crimsonRed
+                              : Colors.white,
+                        ),
+                        onPressed: () async {
+                          await _toggleLike(song);
+                          setModalState(() {});
+                        },
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    activeColor: MuzixColors.crimsonRed,
+                    inactiveColor: Colors.white24,
+                    min: 0,
+                    max: _duration.inMilliseconds > 0
+                        ? _duration.inMilliseconds.toDouble()
+                        : 1.0,
+                    value: pos.inMilliseconds
+                        .clamp(
+                            0,
+                            _duration.inMilliseconds > 0
+                                ? _duration.inMilliseconds
+                                : 1)
+                        .toDouble(),
+                    onChanged: (v) =>
+                        _player.seek(Duration(milliseconds: v.toInt())),
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(_formatDuration(pos),
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.white60)),
+                      Text(_formatDuration(_duration),
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.white60)),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        icon: Icon(Icons.shuffle,
+                            color: _isShuffle
+                                ? MuzixColors.cobaltBlue
+                                : Colors.white70),
+                        onPressed: () async {
+                          final next = !_isShuffle;
+                          await _player.setShuffleModeEnabled(next);
+                          setState(() => _isShuffle = next);
+                          setModalState(() {});
+                        },
+                      ),
+                      IconButton(
+                        iconSize: 38,
+                        icon: const Icon(Icons.skip_previous_rounded),
+                        onPressed: () async {
+                          if (_replayOnSkipPrev && pos.inSeconds > 3) {
+                            await _player.seek(Duration.zero);
+                          } else if (_player.hasPrevious) {
+                            await _player.seekToPrevious();
+                          } else {
+                            await _player.seek(Duration.zero);
+                          }
+                          setModalState(() {});
+                        },
+                      ),
+                      GestureDetector(
+                        onTap: () {
+                          _isPlaying ? _player.pause() : _player.play();
+                          setModalState(() {});
+                        },
+                        child: Container(
+                          width: 66,
+                          height: 66,
+                          decoration: const BoxDecoration(
+                              gradient: MuzixColors.brandGradient,
+                              shape: BoxShape.circle),
+                          child: _isBuffering
+                              ? const Center(child: MuzixLoader(size: 32))
+                              : Icon(
+                                  _isPlaying
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  color: Colors.white,
+                                  size: 40,
+                                ),
+                        ),
+                      ),
+                      IconButton(
+                        iconSize: 38,
+                        icon: const Icon(Icons.skip_next_rounded),
+                        onPressed: () async {
+                          if (_player.hasNext) await _player.seekToNext();
+                          setModalState(() {});
+                        },
+                      ),
+                      IconButton(
+                        icon: Icon(
+                          _loopMode == LoopMode.one
+                              ? Icons.repeat_one
+                              : Icons.repeat,
+                          color: _loopMode != LoopMode.off
+                              ? MuzixColors.crimsonRed
+                              : Colors.white70,
+                        ),
+                        onPressed: () async {
+                          final nextMode = _loopMode == LoopMode.off
+                              ? LoopMode.all
+                              : (_loopMode == LoopMode.all
+                                  ? LoopMode.one
+                                  : LoopMode.off);
+                          await _player.setLoopMode(nextMode);
+                          setState(() => _loopMode = nextMode);
+                          setModalState(() {});
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             );
           },
-        );
-      },
+        ),
+      ),
     );
   }
 
-  Widget _buildLyricsPane(bool loading, LyricsResult? data, Duration pos,
-      void Function(void Function()) setModalState) {
+  Widget _buildLyricsPane(bool loading, LyricsResult? data, Duration pos) {
     if (loading) {
       return const Center(
-        child: MuzixLoader(size: 64, label: 'Syncing lyrics...'),
-      );
+          child: MuzixLoader(size: 64, label: 'Syncing lyrics...'));
     }
     if (data == null || !data.hasAny) {
       return const Center(
-        child: Text(
-          'No synced lyrics found for this song.',
-          style: TextStyle(color: Colors.white60, fontSize: 15),
-        ),
-      );
+          child: Text('No synced lyrics found for this song.',
+              style: TextStyle(color: Colors.white60, fontSize: 15)));
     }
     if (!data.hasSynced) {
       return SingleChildScrollView(
-        child: Text(
-          data.plainLyrics,
-          textAlign: TextAlign.center,
-          style:
-              const TextStyle(fontSize: 16, height: 1.7, color: Colors.white70),
-        ),
-      );
+          child: Text(data.plainLyrics,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  fontSize: 16, height: 1.7, color: Colors.white70)));
     }
-
     int activeIdx = 0;
     for (int i = 0; i < data.syncedLines.length; i++) {
       if (pos >= data.syncedLines[i].timestamp) {
@@ -1805,54 +1763,44 @@ class _SpotifyShellState extends State<SpotifyShell> {
         break;
       }
     }
-
     return ListView.builder(
       itemCount: data.syncedLines.length,
-      itemBuilder: (context, index) {
-        final line = data.syncedLines[index];
-        final isActive = index == activeIdx;
-        return GestureDetector(
-          onTap: () => _player.seek(line.timestamp),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              line.text,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: isActive ? 20 : 16,
-                fontWeight: isActive ? FontWeight.w900 : FontWeight.w500,
-                color: isActive ? MuzixColors.warmAmber : Colors.white54,
-              ),
+      itemBuilder: (context, index) => GestureDetector(
+        onTap: () => _player.seek(data.syncedLines[index].timestamp),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Text(
+            data.syncedLines[index].text,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: index == activeIdx ? 20 : 16,
+              fontWeight: index == activeIdx ? FontWeight.w900 : FontWeight.w500,
+              color: index == activeIdx ? MuzixColors.warmAmber : Colors.white54,
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
   Widget _albumImage(String url, double size) {
-    if (url.isEmpty) {
-      return Container(
-        width: size,
-        height: size,
-        color: const Color(0xFF202028),
-        child: Icon(Icons.music_note, color: Colors.white54, size: size * 0.4),
-      );
-    }
-    final displayUrl = _dataSaverImages
-        ? url.replaceAll('500x500', '150x150')
-        : url;
-    return Image.network(
-      displayUrl,
+    final fallback = Container(
       width: size,
       height: size,
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => Container(
+      color: const Color(0xFF202028),
+      child: Icon(Icons.music_note, color: Colors.white54, size: size * 0.4),
+    );
+    if (url.isEmpty) return fallback;
+    final displayUrl =
+        _dataSaverImages ? url.replaceAll('500x500', '150x150') : url;
+    return Image.network(displayUrl,
         width: size,
         height: size,
-        color: const Color(0xFF202028),
-        child: Icon(Icons.music_note, color: Colors.white54, size: size * 0.4),
-      ),
-    );
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => fallback);
   }
 }
+
+                                
+                              
+              
