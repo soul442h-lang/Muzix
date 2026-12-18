@@ -34,18 +34,10 @@ Future<MuzixAudioHandler?> initAudioHandlerSafe(AudioPlayer sharedPlayer) async 
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  _audioHandler = await AudioService.init(
-    builder: () => MuzixAudioHandler(audioPlayer: _sharedPlayer),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.muzix.app.channel.audio',
-      androidNotificationChannelName: 'Muzix Playback',
-      androidNotificationOngoing: false,
-      androidShowNotificationBadge: true,
-      androidStopForegroundOnPause: false,
-    ),
-  );
+  final audioHandler = await initAudioHandlerSafe(_sharedPlayer);
   runApp(const MuzixApp());
 }
+
 
 class MuzixApp extends StatelessWidget {
   const MuzixApp({super.key});
