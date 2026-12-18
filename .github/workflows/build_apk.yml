@@ -24,22 +24,13 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Generate Watercolor Treble Clef Icon
+      - name: Verify App Icon Asset
         run: |
-          pip install pillow
           mkdir -p assets
-          python3 - << 'EOF'
-          from PIL import Image, ImageDraw, ImageFilter
-          W, H = 1024, 1024
-          img = Image.new('RGBA', (W, H), (255, 255, 255, 255))
-          splash = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-          sd = ImageDraw.Draw(splash)
-          sd.ellipse((230, 220, 560, 560), fill=(33, 150, 243, 110))
-          sd.ellipse((450, 420, 800, 780), fill=(229, 9, 20, 120))
-          splash = splash.filter(ImageFilter.GaussianBlur(65))
-          img = Image.alpha_composite(img, splash)
-          img.convert('RGB').save('assets/icon.png', 'PNG')
-          EOF
+          if [ ! -f assets/icon.png ]; then
+            echo "ERROR: Missing assets/icon.png. Upload your icon image to assets/icon.png before building."
+            exit 1
+          fi
 
       - name: Create Android Scaffold & Patch Manifest
         run: |
