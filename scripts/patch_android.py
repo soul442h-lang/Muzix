@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 
@@ -51,7 +52,8 @@ def patch_gradle() -> None:
 
     if gradle_kts.exists():
         text = gradle_kts.read_text(encoding="utf-8")
-        if "key.properties" not in text:
+
+        if "keystoreProperties" not in text:
             loader = (
                 "import java.io.FileInputStream\n"
                 "import java.util.Properties\n\n"
@@ -62,23 +64,40 @@ def patch_gradle() -> None:
                 "}\n\n"
             )
             text = loader + text
-            if "signingConfigs {" in text and 'create("release")' not in text:
-                text = text.replace(
-                    "signingConfigs {",
-                    "signingConfigs {\n"
-                    '        create("release") {\n'
-                    '            keyAlias = keystoreProperties.getProperty("keyAlias") ?: "muzix"\n'
-                    '            keyPassword = keystoreProperties.getProperty("keyPassword") ?: ""\n'
-                    '            storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }\n'
-                    '            storePassword = keystoreProperties.getProperty("storePassword") ?: ""\n'
-                    "        }",
-                    1,
+
+        release_config_kts = (
+            'signingConfigs {\n'
+            '        create("release") {\n'
+            '            keyAlias = keystoreProperties.getProperty("keyAlias") ?: "muzix"\n'
+            '            keyPassword = keystoreProperties.getProperty("keyPassword") ?: ""\n'
+            '            val storeFilePath = keystoreProperties.getProperty("storeFile")\n'
+            '            if (!storeFilePath.isNullOrBlank()) {\n'
+            '                storeFile = file(storeFilePath)\n'
+            '            }\n'
+            '            storePassword = keystoreProperties.getProperty("storePassword") ?: ""\n'
+            '        }'
+        )
+
+        if 'create("release")' not in text:
+            if re.search(r"signingConfigs\s*\{", text):
+                text = re.sub(r"signingConfigs\s*\{", release_config_kts, text, count=1)
+            elif re.search(r"\nandroid\s*\{", text):
+                text = re.sub(
+                    r"\nandroid\s*\{",
+                    "\nandroid {\n    " + release_config_kts.replace("\n", "\n    ") + "\n    }",
+                    text,
+                    count=1,
                 )
-            text = text.replace(
-                'signingConfig = signingConfigs.getByName("debug")',
+
+        if "signingConfigs.getByName(\"release\")" not in text:
+            text = re.sub(
+                r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
                 'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
+                text,
             )
-            gradle_kts.write_text(text, encoding="utf-8")
+
+        gradle_kts.write_text(text, encoding="utf-8")
+
     elif gradle_gro.exists():
         text = gradle_gro.read_text(encoding="utf-8")
         if "key.properties" not in text:
@@ -90,9 +109,9 @@ def patch_gradle() -> None:
                 "}\n\n"
             )
             text = loader + text
-            if "signingConfigs {" in text and "release {" not in text:
-                text = text.replace(
-                    "signingConfigs {",
+            if re.search(r"signingConfigs\s*\{", text) and "release {" not in text:
+                text = re.sub(
+                    r"signingConfigs\s*\{",
                     "signingConfigs {\n"
                     "        release {\n"
                     "            keyAlias keystoreProperties.getProperty('keyAlias')\n"
@@ -102,7 +121,8 @@ def patch_gradle() -> None:
                     "            }\n"
                     "            storePassword keystoreProperties.getProperty('storePassword')\n"
                     "        }",
-                    1,
+                    text,
+                    count=1,
                 )
             text = text.replace(
                 "buildTypes {\n        release {",
