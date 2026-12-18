@@ -16,6 +16,21 @@ import 'muzix_theme_and_loader.dart';
 
 final AudioPlayer _sharedPlayer = AudioPlayer();
 late final MuzixAudioHandler _audioHandler;
+Future<MuzixAudioHandler?> initAudioHandlerSafe(AudioPlayer sharedPlayer) async {
+  try {
+    return await AudioService.init(
+      builder: () => MuzixAudioHandler(audioPlayer: sharedPlayer),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'com.muzix.channel.audio',
+        androidNotificationChannelName: 'Muzix Playback',
+        androidNotificationOngoing: true,
+        androidStopForegroundOnPause: true,
+      ),
+    ).timeout(const Duration(seconds: 5));
+  } catch (_) {
+    return null;
+  }
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
