@@ -24,7 +24,7 @@ Future<void> main() async {
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'com.muzix.app.channel.audio',
       androidNotificationChannelName: 'Muzix Playback',
-      androidNotificationOngoing: true,
+      androidNotificationOngoing: false,
       androidShowNotificationBadge: true,
       androidStopForegroundOnPause: false,
     ),
