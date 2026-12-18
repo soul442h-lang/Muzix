@@ -41,137 +41,30 @@ jobs:
           img.convert('RGB').save('assets/icon.png', 'PNG')
           EOF
 
-      - name: Configure Android Background Audio, App Name & Icon
+      - name: Create Android Scaffold & Patch Manifest
         run: |
           if [ ! -d 'android' ]; then
             flutter create --platforms=android --org com.muzix --project-name muzix .
           fi
-          python3 - << 'EOF'
-          from pathlib import Path
-
-          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
-          xml = manifest_path.read_text(encoding="utf-8")
-
-          perms = """    <uses-permission android:name="android.permission.INTERNET"/>
-              <uses-permission android:name="android.permission.WAKE_LOCK"/>
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
-              <application"""
-
-          if "FOREGROUND_SERVICE_MEDIA_PLAYBACK" not in xml:
-              xml = xml.replace("<application", perms, 1)
-
-          xml = xml.replace(
-              'android:name=".MainActivity"',
-              'android:name="com.ryanheise.audioservice.AudioServiceActivity"',
-          )
-
-          services = """        <service android:name="com.ryanheise.audioservice.AudioService"
-                      android:foregroundServiceType="mediaPlayback"
-                      android:exported="true">
-                  <intent-filter>
-                      <action android:name="android.media.browse.MediaBrowserService" />
-                  </intent-filter>
-              </service>
-              <receiver android:name="com.ryanheise.audioservice.MediaButtonReceiver"
-                      android:exported="true">
-                  <intent-filter>
-                      <action android:name="android.intent.action.MEDIA_BUTTON" />
-                  </intent-filter>
-              </receiver>
-          </application>"""
-
-          if "com.ryanheise.audioservice.AudioService" not in xml:
-              xml = xml.replace("</application>", services, 1)
-
-          manifest_path.write_text(xml, encoding="utf-8")
-          EOF
+          python3 scripts/patch_android.py
           sed -i 's/android:label="[^"]*"/android:label="Muzix"/' android/app/src/main/AndroidManifest.xml
           flutter pub get
           dart run flutter_launcher_icons
 
-          - name: Configure Release Keystore Signing
+      - name: Configure Release Keystore Signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-    run: |
+        run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
             printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "${KEY_ALIAS:-muzix}" > android/key.properties
-            python3 - << 'EOF'
-            from pathlib import Path
-
-            gradle_kts = Path("android/app/build.gradle.kts")
-            gradle_gro = Path("android/app/build.gradle")
-
-            if gradle_kts.exists():
-                text = gradle_kts.read_text(encoding="utf-8")
-                if "key.properties" not in text:
-                    loader = """
-            val keystorePropertiesFile = rootProject.file("key.properties")
-            val keystoreProperties = java.util.Properties()
-            if (keystorePropertiesFile.exists()) {
-                keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))
-            }
-            """
-                    text = loader + text
-                    if "signingConfigs {" in text and 'create("release")' not in text:
-                        text = text.replace(
-                            "signingConfigs {",
-                            """signingConfigs {
-                create("release") {
-                    keyAlias = keystoreProperties.getProperty("keyAlias") ?: "muzix"
-                    keyPassword = keystoreProperties.getProperty("keyPassword") ?: ""
-                    storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
-                    storePassword = keystoreProperties.getProperty("storePassword") ?: ""
-                }""",
-                            1,
-                        )
-                    text = text.replace(
-                        'signingConfig = signingConfigs.getByName("debug")',
-                        'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
-                    )
-                    gradle_kts.write_text(text, encoding="utf-8")
-            elif gradle_gro.exists():
-                text = gradle_gro.read_text(encoding="utf-8")
-                if "key.properties" not in text:
-                    loader = """
-            def keystorePropertiesFile = rootProject.file("key.properties")
-            def keystoreProperties = new Properties()
-            if (keystorePropertiesFile.exists()) {
-                keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
-            }
-            """
-                    text = loader + text
-                    if "signingConfigs {" in text and "release {" not in text:
-                        text = text.replace(
-                            "signingConfigs {",
-                            """signingConfigs {
-                release {
-                    keyAlias keystoreProperties.getProperty('keyAlias')
-                    keyPassword keystoreProperties.getProperty('keyPassword')
-                    if (keystoreProperties.getProperty('storeFile') != null) {
-                        storeFile file(keystoreProperties.getProperty('storeFile'))
-                    }
-                    storePassword keystoreProperties.getProperty('storePassword')
-                }""",
-                            1,
-                        )
-                    text = text.replace(
-                        "buildTypes {\n        release {",
-                        """buildTypes {
-                release {
-                    signingConfig signingConfigs.release""",
-                        1,
-                    )
-                    gradle_gro.write_text(text, encoding="utf-8")
-            EOF
+            python3 scripts/patch_android.py
           else
             echo "No KEYSTORE_BASE64 secret found; skipping release signing."
           fi
-
 
       - name: Build Release APK
         run: flutter build apk --release --build-number=${{ github.run_number }}
