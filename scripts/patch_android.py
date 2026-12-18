@@ -1,0 +1,115 @@
+from pathlib import Path
+
+
+def patch_manifest() -> None:
+    manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+    if not manifest_path.exists():
+        return
+
+    xml = manifest_path.read_text(encoding="utf-8")
+
+    perms = (
+        '    <uses-permission android:name="android.permission.INTERNET"/>\n'
+        '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n'
+        '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
+        '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>\n'
+        "    <application"
+    )
+    if "FOREGROUND_SERVICE_MEDIA_PLAYBACK" not in xml:
+        xml = xml.replace("<application", perms, 1)
+
+    xml = xml.replace(
+        'android:name=".MainActivity"',
+        'android:name="com.ryanheise.audioservice.AudioServiceActivity"',
+    )
+
+    services = (
+        '        <service android:name="com.ryanheise.audioservice.AudioService"\n'
+        '            android:foregroundServiceType="mediaPlayback"\n'
+        '            android:exported="true">\n'
+        "            <intent-filter>\n"
+        '                <action android:name="android.media.browse.MediaBrowserService" />\n'
+        "            </intent-filter>\n"
+        "        </service>\n"
+        '        <receiver android:name="com.ryanheise.audioservice.MediaButtonReceiver"\n'
+        '            android:exported="true">\n'
+        '            <intent-filter>\n'
+        '                <action android:name="android.intent.action.MEDIA_BUTTON" />\n'
+        "            </intent-filter>\n"
+        "        </receiver>\n"
+        "    </application>"
+    )
+    if "com.ryanheise.audioservice.AudioService" not in xml:
+        xml = xml.replace("</application>", services, 1)
+
+    manifest_path.write_text(xml, encoding="utf-8")
+
+
+def patch_gradle() -> None:
+    gradle_kts = Path("android/app/build.gradle.kts")
+    gradle_gro = Path("android/app/build.gradle")
+
+    if gradle_kts.exists():
+        text = gradle_kts.read_text(encoding="utf-8")
+        if "key.properties" not in text:
+            loader = (
+                'val keystorePropertiesFile = rootProject.file("key.properties")\n'
+                "val keystoreProperties = java.util.Properties()\n"
+                "if (keystorePropertiesFile.exists()) {\n"
+                "    keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))\n"
+                "}\n\n"
+            )
+            text = loader + text
+            if "signingConfigs {" in text and 'create("release")' not in text:
+                text = text.replace(
+                    "signingConfigs {",
+                    'signingConfigs {\n'
+                    '        create("release") {\n'
+                    '            keyAlias = keystoreProperties.getProperty("keyAlias") ?: "muzix"\n'
+                    '            keyPassword = keystoreProperties.getProperty("keyPassword") ?: ""\n'
+                    '            storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }\n'
+                    '            storePassword = keystoreProperties.getProperty("storePassword") ?: ""\n'
+                    "        }",
+                    1,
+                )
+            text = text.replace(
+                'signingConfig = signingConfigs.getByName("debug")',
+                'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
+            )
+            gradle_kts.write_text(text, encoding="utf-8")
+    elif gradle_gro.exists():
+        text = gradle_gro.read_text(encoding="utf-8")
+        if "key.properties" not in text:
+            loader = (
+                'def keystorePropertiesFile = rootProject.file("key.properties")\n'
+                "def keystoreProperties = new Properties()\n"
+                "if (keystorePropertiesFile.exists()) {\n"
+                "    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))\n"
+                "}\n\n"
+            )
+            text = loader + text
+            if "signingConfigs {" in text and "release {" not in text:
+                text = text.replace(
+                    "signingConfigs {",
+                    "signingConfigs {\n"
+                    "        release {\n"
+                    "            keyAlias keystoreProperties.getProperty('keyAlias')\n"
+                    "            keyPassword keystoreProperties.getProperty('keyPassword')\n"
+                    "            if (keystoreProperties.getProperty('storeFile') != null) {\n"
+                    "                storeFile file(keystoreProperties.getProperty('storeFile'))\n"
+                    "            }\n"
+                    "            storePassword keystoreProperties.getProperty('storePassword')\n"
+                    "        }",
+                    1,
+                )
+            text = text.replace(
+                "buildTypes {\n        release {",
+                "buildTypes {\n        release {\n            signingConfig signingConfigs.release",
+                1,
+            )
+            gradle_gro.write_text(text, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    patch_manifest()
+    patch_gradle()
