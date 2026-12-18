@@ -26,9 +26,11 @@ jobs:
 
       - name: Verify App Icon Asset
         run: |
-          mkdir -p assets
+          pwd
+          ls -la
+          ls -la assets || true
           if [ ! -f assets/icon.png ]; then
-            echo "ERROR: Missing assets/icon.png. Upload your icon image to assets/icon.png before building."
+            echo "WARNING: assets/icon.png not found at checkout root."
             exit 1
           fi
 
