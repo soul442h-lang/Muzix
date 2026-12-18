@@ -32,6 +32,7 @@ jobs:
             mkdir -p assets
             git show HEAD:assets/icon.png > assets/icon.png 2>/dev/null || true
           fi
+          file assets/icon.png || true
           ls -la assets/icon.png || echo "assets/icon.png still not readable on disk"
 
       - name: Create Android Scaffold & Patch Manifest
@@ -42,6 +43,18 @@ jobs:
           python3 scripts/patch_android.py
           sed -i 's/android:label="[^"]*"/android:label="Muzix"/' android/app/src/main/AndroidManifest.xml
           flutter pub get
+          python3 - <<'EOF'
+          from pathlib import Path
+          p = Path("assets/icon.png")
+          try:
+              from PIL import Image
+              with Image.open(p) as im:
+                  im = im.convert("RGBA")
+                  im.save(p, format="PNG")
+              print("Converted assets/icon.png to valid PNG via Pillow.")
+          except Exception as e:
+              print("Pillow conversion skipped/failed:", e)
+          EOF
           dart run flutter_launcher_icons
 
       - name: Configure Release Keystore Signing
