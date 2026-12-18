@@ -90,84 +90,88 @@ jobs:
           flutter pub get
           dart run flutter_launcher_icons
 
-      - name: Configure Release Keystore Signing
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+          - name: Configure Release Keystore Signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
-          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "${KEY_ALIAS:-muzix}" > android/key.properties
-          python3 - << 'EOF'
-          from pathlib import Path
+    run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "${KEY_ALIAS:-muzix}" > android/key.properties
+            python3 - << 'EOF'
+            from pathlib import Path
 
-          gradle_kts = Path("android/app/build.gradle.kts")
-          gradle_gro = Path("android/app/build.gradle")
+            gradle_kts = Path("android/app/build.gradle.kts")
+            gradle_gro = Path("android/app/build.gradle")
 
-          if gradle_kts.exists():
-              text = gradle_kts.read_text(encoding="utf-8")
-              if "key.properties" not in text:
-                  loader = """
-          val keystorePropertiesFile = rootProject.file("key.properties")
-          val keystoreProperties = java.util.Properties()
-          if (keystorePropertiesFile.exists()) {
-              keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))
-          }
-          """
-                  text = loader + text
-                  if "signingConfigs {" in text and "create(\"release\")" not in text:
-                      text = text.replace(
-                          "signingConfigs {",
-                          """signingConfigs {
-              create("release") {
-                  keyAlias = keystoreProperties.getProperty("keyAlias") ?: "muzix"
-                  keyPassword = keystoreProperties.getProperty("keyPassword") ?: ""
-                  storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
-                  storePassword = keystoreProperties.getProperty("storePassword") ?: ""
-              }""",
-                          1,
-                      )
-                  text = text.replace(
-                      "signingConfig = signingConfigs.getByName(\"debug\")",
-                      "signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName(\"release\") else signingConfigs.getByName(\"debug\")",
-                  )
-                  gradle_kts.write_text(text, encoding="utf-8")
-          elif gradle_gro.exists():
-              text = gradle_gro.read_text(encoding="utf-8")
-              if "key.properties" not in text:
-                  loader = """
-          def keystorePropertiesFile = rootProject.file("key.properties")
-          def keystoreProperties = new Properties()
-          if (keystorePropertiesFile.exists()) {
-              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
-          }
-          """
-                  text = loader + text
-                  if "signingConfigs {" in text and "release {" not in text:
-                      text = text.replace(
-                          "signingConfigs {",
-                          """signingConfigs {
-              release {
-                  keyAlias keystoreProperties.getProperty('keyAlias')
-                  keyPassword keystoreProperties.getProperty('keyPassword')
-                  if (keystoreProperties.getProperty('storeFile') != null) {
-                      storeFile file(keystoreProperties.getProperty('storeFile'))
-                  }
-                  storePassword keystoreProperties.getProperty('storePassword')
-              }""",
-                          1,
-                      )
-                  text = text.replace(
-                      "buildTypes {\n        release {",
-                      """buildTypes {
-              release {
-                  signingConfig signingConfigs.release""",
-                      1,
-                  )
-                  gradle_gro.write_text(text, encoding="utf-8")
-          EOF
+            if gradle_kts.exists():
+                text = gradle_kts.read_text(encoding="utf-8")
+                if "key.properties" not in text:
+                    loader = """
+            val keystorePropertiesFile = rootProject.file("key.properties")
+            val keystoreProperties = java.util.Properties()
+            if (keystorePropertiesFile.exists()) {
+                keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))
+            }
+            """
+                    text = loader + text
+                    if "signingConfigs {" in text and 'create("release")' not in text:
+                        text = text.replace(
+                            "signingConfigs {",
+                            """signingConfigs {
+                create("release") {
+                    keyAlias = keystoreProperties.getProperty("keyAlias") ?: "muzix"
+                    keyPassword = keystoreProperties.getProperty("keyPassword") ?: ""
+                    storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
+                    storePassword = keystoreProperties.getProperty("storePassword") ?: ""
+                }""",
+                            1,
+                        )
+                    text = text.replace(
+                        'signingConfig = signingConfigs.getByName("debug")',
+                        'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
+                    )
+                    gradle_kts.write_text(text, encoding="utf-8")
+            elif gradle_gro.exists():
+                text = gradle_gro.read_text(encoding="utf-8")
+                if "key.properties" not in text:
+                    loader = """
+            def keystorePropertiesFile = rootProject.file("key.properties")
+            def keystoreProperties = new Properties()
+            if (keystorePropertiesFile.exists()) {
+                keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+            }
+            """
+                    text = loader + text
+                    if "signingConfigs {" in text and "release {" not in text:
+                        text = text.replace(
+                            "signingConfigs {",
+                            """signingConfigs {
+                release {
+                    keyAlias keystoreProperties.getProperty('keyAlias')
+                    keyPassword keystoreProperties.getProperty('keyPassword')
+                    if (keystoreProperties.getProperty('storeFile') != null) {
+                        storeFile file(keystoreProperties.getProperty('storeFile'))
+                    }
+                    storePassword keystoreProperties.getProperty('storePassword')
+                }""",
+                            1,
+                        )
+                    text = text.replace(
+                        "buildTypes {\n        release {",
+                        """buildTypes {
+                release {
+                    signingConfig signingConfigs.release""",
+                        1,
+                    )
+                    gradle_gro.write_text(text, encoding="utf-8")
+            EOF
+          else
+            echo "No KEYSTORE_BASE64 secret found; skipping release signing."
+          fi
+
 
       - name: Build Release APK
         run: flutter build apk --release --build-number=${{ github.run_number }}
