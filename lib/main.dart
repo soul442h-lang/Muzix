@@ -571,7 +571,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
       ),
     );
   }
-    Widget _buildHomeTab() {
+
+  Widget _buildHomeTab() {
     final chips = ['All', 'Music', 'Trending', 'Pop'];
     return SafeArea(
       child: RefreshIndicator(
@@ -1055,7 +1056,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                   style: const TextStyle(
                       fontSize: 15, fontWeight: FontWeight.bold)),
               const SizedBox(height: 12),
-                            const Text('TOP ARTIST',
+              const Text('TOP ARTIST',
                   style: TextStyle(fontSize: 11, color: Colors.white70)),
               Text(topArtist,
                   style: const TextStyle(
@@ -1559,7 +1560,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                 await _player.setVolume(_currentVolume);
                               },
                               child: Column(
-                                                                mainAxisSize: MainAxisSize.min,
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Container(
                                     padding: const EdgeInsets.all(4),
@@ -1800,7 +1801,3 @@ class _SpotifyShellState extends State<SpotifyShell> {
         errorBuilder: (_, __, ___) => fallback);
   }
 }
-
-                                
-                              
-              
