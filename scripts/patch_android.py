@@ -53,17 +53,19 @@ def patch_gradle() -> None:
         text = gradle_kts.read_text(encoding="utf-8")
         if "key.properties" not in text:
             loader = (
+                "import java.io.FileInputStream\n"
+                "import java.util.Properties\n\n"
                 'val keystorePropertiesFile = rootProject.file("key.properties")\n'
-                "val keystoreProperties = java.util.Properties()\n"
+                "val keystoreProperties = Properties()\n"
                 "if (keystorePropertiesFile.exists()) {\n"
-                "    keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))\n"
+                "    keystoreProperties.load(FileInputStream(keystorePropertiesFile))\n"
                 "}\n\n"
             )
             text = loader + text
             if "signingConfigs {" in text and 'create("release")' not in text:
                 text = text.replace(
                     "signingConfigs {",
-                    'signingConfigs {\n'
+                    "signingConfigs {\n"
                     '        create("release") {\n'
                     '            keyAlias = keystoreProperties.getProperty("keyAlias") ?: "muzix"\n'
                     '            keyPassword = keystoreProperties.getProperty("keyPassword") ?: ""\n'
@@ -95,7 +97,7 @@ def patch_gradle() -> None:
                     "        release {\n"
                     "            keyAlias keystoreProperties.getProperty('keyAlias')\n"
                     "            keyPassword keystoreProperties.getProperty('keyPassword')\n"
-                    "            if (keystoreProperties.getProperty('storeFile') != null) {\n"
+                    "            if (keystorePropertiesFile.getProperty('storeFile') != null) {\n"
                     "                storeFile file(keystoreProperties.getProperty('storeFile'))\n"
                     "            }\n"
                     "            storePassword keystoreProperties.getProperty('storePassword')\n"
