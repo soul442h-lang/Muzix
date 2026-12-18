@@ -3,17 +3,21 @@ import 'package:just_audio/just_audio.dart';
 
 class MuzixAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
-  final AudioPlayer player = AudioPlayer();
+  final AudioPlayer player;
 
-  MuzixAudioHandler() {
+  MuzixAudioHandler(this.player) {
     _bindPlayerStreams();
+  }
+
+  Future<void> setActiveMediaItem(MediaItem item) async {
+    mediaItem.add(item);
   }
 
   void _bindPlayerStreams() {
     player.playbackEventStream.listen((PlaybackEvent event) {
       final playing = player.playing;
       playbackState.add(
-        playbackState.value.copyWith(
+        PlaybackState(
           controls: [
             MediaControl.skipToPrevious,
             if (playing) MediaControl.pause else MediaControl.play,
@@ -53,6 +57,10 @@ class MuzixAudioHandler extends BaseAudioHandler
       }
       if (items.isNotEmpty) {
         queue.add(items);
+        final idx = player.currentIndex;
+        if (idx != null && idx >= 0 && idx < items.length) {
+          mediaItem.add(items[idx]);
+        }
       }
     });
   }
@@ -82,14 +90,20 @@ class MuzixAudioHandler extends BaseAudioHandler
   Future<void> seek(Duration position) => player.seek(position);
 
   @override
-  Future<void> skipToNext() => player.seekToNext();
+  Future<void> skipToNext() async {
+    if (player.hasNext) await player.seekToNext();
+  }
 
   @override
-  Future<void> skipToPrevious() => player.seekToPrevious();
+  Future<void> skipToPrevious() async {
+    if (player.hasPrevious) await player.seekToPrevious();
+  }
 
   @override
   Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
-    await player.setShuffleModeEnabled(shuffleMode == AudioServiceShuffleMode.all);
+    await player.setShuffleModeEnabled(
+      shuffleMode == AudioServiceShuffleMode.all,
+    );
   }
 
   @override
