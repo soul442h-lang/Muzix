@@ -172,6 +172,21 @@ class _SpotifyShellState extends State<SpotifyShell> {
       if (mounted && idx != null && idx >= 0 && idx < _queue.length) {
         setState(() => _currentIndex = idx);
         _recordTrackPlay(_queue[idx]);
+              if (muzixAudioHandler != null) {
+        final current = _queue[idx];
+        muzixAudioHandler!.mediaItem.add(
+          MediaItem(
+            id: current.id,
+            title: current.title,
+            artist: current.artist,
+            album: current.album.isNotEmpty ? current.album : 'Muzix',
+            artUri: current.imageUrl.isNotEmpty
+                ? Uri.tryParse(current.imageUrl)
+                : null,
+          ),
+        );
+              }
+        
       }
     });
 
@@ -461,6 +476,21 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
     try {
       await _player.setVolume(_currentVolume);
+            final current = _queue[index];
+      if (muzixAudioHandler != null) {
+        muzixAudioHandler!.mediaItem.add(
+          MediaItem(
+            id: current.id,
+            title: current.title,
+            artist: current.artist,
+            album: current.album.isNotEmpty ? current.album : 'Muzix',
+            artUri: current.imageUrl.isNotEmpty
+                ? Uri.tryParse(current.imageUrl)
+                : null,
+          ),
+        );
+      }
+      
       final playlist = ConcatenatingAudioSource(
         useLazyPreparation: true,
         children: _queue.map(_buildAudioSource).toList(),
