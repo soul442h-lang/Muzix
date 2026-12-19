@@ -32,7 +32,8 @@ jobs:
             mkdir -p assets
             git show HEAD:assets/icon.png > assets/icon.png 2>/dev/null || true
           fi
-          file assets/icon.png || true
+          head -c 120 assets/icon.png 2>/dev/null | tr -dc '[:print:]' || true
+          echo ""
           ls -la assets/icon.png || echo "assets/icon.png still not readable on disk"
 
       - name: Create Android Scaffold & Patch Manifest
@@ -44,27 +45,26 @@ jobs:
           sed -i 's/android:label="[^"]*"/android:label="Muzix"/' android/app/src/main/AndroidManifest.xml
           flutter pub get
 
-          CONVERTED=0
-          if command -v ffmpeg >/dev/null 2>&1; then
-            ffmpeg -y -i assets/icon.png /tmp/icon_converted.png >/dev/null 2>&1 && mv /tmp/icon_converted.png assets/icon.png && CONVERTED=1
-          fi
-          if [ "$CONVERTED" -eq 0 ] && command -v convert >/dev/null 2>&1; then
-            convert assets/icon.png /tmp/icon_converted.png && mv /tmp/icon_converted.png assets/icon.png && CONVERTED=1
-          fi
-          if [ "$CONVERTED" -eq 0 ]; then
-            python3 -m pip install --break-system-packages -q pillow || true
-            python3 - <<'EOF'
+          ICON_OK=0
+          python3 -m pip install --break-system-packages -q pillow || true
+          if python3 - <<'EOF'
           from pathlib import Path
-          p = Path("assets/icon.png")
           from PIL import Image
+          p = Path("assets/icon.png")
           with Image.open(p) as im:
               im = im.convert("RGBA")
               im.save(p, format="PNG")
           print("Converted assets/icon.png to valid PNG via Pillow.")
           EOF
+          then
+            ICON_OK=1
           fi
 
-          dart run flutter_launcher_icons
+          if [ "$ICON_OK" -eq 1 ]; then
+            dart run flutter_launcher_icons || echo "flutter_launcher_icons skipped; keeping default icons."
+          else
+            echo "Skipping flutter_launcher_icons because assets/icon.png is unreadable."
+          fi
 
       - name: Configure Release Keystore Signing
         env:
