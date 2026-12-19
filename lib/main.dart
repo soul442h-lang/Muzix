@@ -15,7 +15,8 @@ import 'muzix_audio_handler.dart';
 import 'muzix_theme_and_loader.dart';
 
 final AudioPlayer _sharedPlayer = AudioPlayer();
-late final MuzixAudioHandler _audioHandler;
+MuzixAudioHandler? muzixAudioHandler;
+
 Future<MuzixAudioHandler?> initAudioHandlerSafe(AudioPlayer sharedPlayer) async {
   try {
     return await AudioService.init(
@@ -34,9 +35,11 @@ Future<MuzixAudioHandler?> initAudioHandlerSafe(AudioPlayer sharedPlayer) async 
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final audioHandler = await initAudioHandlerSafe(_sharedPlayer);
+  muzixAudioHandler = await initAudioHandlerSafe(_sharedPlayer);
   runApp(const MuzixApp());
 }
+
+
 
 
 class MuzixApp extends StatelessWidget {
