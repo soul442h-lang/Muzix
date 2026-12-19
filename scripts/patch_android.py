@@ -5,6 +5,7 @@ from pathlib import Path
 def patch_manifest() -> None:
     manifest_path = Path("android/app/src/main/AndroidManifest.xml")
     if not manifest_path.exists():
+        print("ERROR: AndroidManifest.xml not found!")
         return
 
     xml = manifest_path.read_text(encoding="utf-8")
@@ -14,36 +15,45 @@ def patch_manifest() -> None:
         '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n'
         '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
         '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>\n'
-        "    <application"
+        '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n'
+        '    <application'
     )
     if "FOREGROUND_SERVICE_MEDIA_PLAYBACK" not in xml:
         xml = xml.replace("<application", perms, 1)
 
-    xml = xml.replace(
-        'android:name=".MainActivity"',
-        'android:name="com.ryanheise.audioservice.AudioServiceActivity"',
-    )
+    if 'android:name=".MainActivity"' in xml:
+        xml = xml.replace(
+            'android:name=".MainActivity"',
+            'android:name="com.ryanheise.audioservice.AudioServiceActivity"',
+        )
+        print("Patched MainActivity -> AudioServiceActivity")
+    else:
+        print("Note: .MainActivity not found (may already be patched)")
 
     services = (
-        '        <service android:name="com.ryanheise.audioservice.AudioService"\n'
+        '        <service\n'
+        '            android:name="com.ryanheise.audioservice.AudioService"\n'
         '            android:foregroundServiceType="mediaPlayback"\n'
         '            android:exported="true">\n'
-        "            <intent-filter>\n"
+        '            <intent-filter>\n'
         '                <action android:name="android.media.browse.MediaBrowserService" />\n'
-        "            </intent-filter>\n"
-        "        </service>\n"
-        '        <receiver android:name="com.ryanheise.audioservice.MediaButtonReceiver"\n'
+        '            </intent-filter>\n'
+        '        </service>\n'
+        '        <receiver\n'
+        '            android:name="com.ryanheise.audioservice.MediaButtonReceiver"\n'
         '            android:exported="true">\n'
         '            <intent-filter>\n'
         '                <action android:name="android.intent.action.MEDIA_BUTTON" />\n'
-        "            </intent-filter>\n"
-        "        </receiver>\n"
-        "    </application>"
+        '            </intent-filter>\n'
+        '        </receiver>\n'
+        '    </application>'
     )
     if "com.ryanheise.audioservice.AudioService" not in xml:
         xml = xml.replace("</application>", services, 1)
+        print("Added AudioService and MediaButtonReceiver")
 
     manifest_path.write_text(xml, encoding="utf-8")
+
 
 
 def patch_gradle() -> None:
