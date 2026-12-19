@@ -43,18 +43,27 @@ jobs:
           python3 scripts/patch_android.py
           sed -i 's/android:label="[^"]*"/android:label="Muzix"/' android/app/src/main/AndroidManifest.xml
           flutter pub get
-          python3 - <<'EOF'
+
+          CONVERTED=0
+          if command -v ffmpeg >/dev/null 2>&1; then
+            ffmpeg -y -i assets/icon.png /tmp/icon_converted.png >/dev/null 2>&1 && mv /tmp/icon_converted.png assets/icon.png && CONVERTED=1
+          fi
+          if [ "$CONVERTED" -eq 0 ] && command -v convert >/dev/null 2>&1; then
+            convert assets/icon.png /tmp/icon_converted.png && mv /tmp/icon_converted.png assets/icon.png && CONVERTED=1
+          fi
+          if [ "$CONVERTED" -eq 0 ]; then
+            python3 -m pip install --break-system-packages -q pillow || true
+            python3 - <<'EOF'
           from pathlib import Path
           p = Path("assets/icon.png")
-          try:
-              from PIL import Image
-              with Image.open(p) as im:
-                  im = im.convert("RGBA")
-                  im.save(p, format="PNG")
-              print("Converted assets/icon.png to valid PNG via Pillow.")
-          except Exception as e:
-              print("Pillow conversion skipped/failed:", e)
+          from PIL import Image
+          with Image.open(p) as im:
+              im = im.convert("RGBA")
+              im.save(p, format="PNG")
+          print("Converted assets/icon.png to valid PNG via Pillow.")
           EOF
+          fi
+
           dart run flutter_launcher_icons
 
       - name: Configure Release Keystore Signing
