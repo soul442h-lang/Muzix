@@ -148,20 +148,23 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
   @override
   void initState() {
-    _player.playbackEventStream.listen(
-  (_) {},
-  onError: (Object e, StackTrace s) async {
-    if (!_player.hasNext) return;
-    await _player.seekToNext();
-    await _player.play();
-  },
-);
+  
+  
+
     
     super.initState();
     _initAudio();
     _loadPreferencesAndData();
     _startListeningTracker();
-  }
+      _player.playbackEventStream.listen(
+      (_) {},
+      onError: (Object e, StackTrace s) async {
+        if (!_player.hasNext) return;
+        await _player.seekToNext();
+        await _player.play();
+      },
+    );
+      
 
   void _startListeningTracker() {
     _statsTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
