@@ -55,7 +55,6 @@ def patch_manifest() -> None:
     manifest_path.write_text(xml, encoding="utf-8")
 
 
-
 def patch_gradle() -> None:
     gradle_kts = Path("android/app/build.gradle.kts")
     gradle_gro = Path("android/app/build.gradle")
