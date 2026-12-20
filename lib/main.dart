@@ -1811,7 +1811,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                           ),
                           GestureDetector(
                             onTap: () {
-                              _isPlaying ? _player.pause() : _player.play();
+                              _player.playing ? _player.pause() : _player.play();
                               setModalState(() {});
                             },
                             child: Container(
@@ -1821,10 +1821,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                 gradient: MuzixColors.brandGradient,
                                 shape: BoxShape.circle,
                               ),
-                              child: _isBuffering
+                              child: (_player.processingState == ProcessingState.loading || _player.processingState == ProcessingState.buffering)
                                   ? const Center(child: MuzixLoader(size: 32))
                                   : Icon(
-                                      _isPlaying
+                                      _player.playing
                                           ? Icons.pause_rounded
                                           : Icons.play_arrow_rounded,
                                       color: Colors.white,
