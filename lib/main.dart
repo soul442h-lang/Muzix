@@ -1858,7 +1858,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                       ? LoopMode.one
                                       : LoopMode.off);
                               await _player.setLoopMode(nextMode);
-                              setState(() => _loopMode = nextMode);
+                          
                               setModalState(() {});
                             },
                           ),
