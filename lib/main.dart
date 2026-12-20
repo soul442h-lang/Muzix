@@ -13,6 +13,8 @@ import 'lyrics_service.dart';
 import 'music_service.dart';
 import 'muzix_audio_handler.dart';
 import 'muzix_theme_and_loader.dart';
+import 'package:just_audio_background/just_audio_background.dart';
+
 
 final AudioPlayer _sharedPlayer = AudioPlayer();
 MuzixAudioHandler? muzixAudioHandler;
@@ -35,10 +37,17 @@ Future<MuzixAudioHandler?> initAudioHandlerSafe(AudioPlayer sharedPlayer) async 
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  muzixAudioHandler = await initAudioHandlerSafe(_sharedPlayer);
+
+  await JustAudioBackground.init(
+    androidNotificationChannelId: 'muzix.audio',
+    androidNotificationChannelName: 'Playback',
+    androidNotificationOngoing: false,
+    androidStopForegroundOnPause: false,
+    androidNotificationIcon: 'drawable/ic_stat_music',
+  );
+
   runApp(const MuzixApp());
 }
-
 
 
 
@@ -139,6 +148,15 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
   @override
   void initState() {
+    _player.playbackEventStream.listen(
+  (_) {},
+  onError: (Object e, StackTrace s) async {
+    if (!_player.hasNext) return;
+    await _player.seekToNext();
+    await _player.play();
+  },
+);
+    
     super.initState();
     _initAudio();
     _loadPreferencesAndData();
@@ -468,28 +486,51 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   Future<void> _playFromList(List<Song> list, int index) async {
-    if (list.isEmpty || index < 0 || index >= list.length) return;
-    setState(() {
-      _queue = List.from(list);
-      _currentIndex = index;
-    });
+  if (list.isEmpty || index < 0 || index >= list.length) return;
+  setState(() {
+    _queue = List.from(list);
+    _currentIndex = index;
+  });
 
-    try {
-      await _player.setVolume(_currentVolume);
-            final current = _queue[index];
-      if (muzixAudioHandler != null) {
-        muzixAudioHandler!.mediaItem.add(
-          MediaItem(
-            id: current.id,
-            title: current.title,
-            artist: current.artist,
-            album: current.album.isNotEmpty ? current.album : 'Muzix',
-            artUri: current.imageUrl.isNotEmpty
-                ? Uri.tryParse(current.imageUrl)
-                : null,
-          ),
-        );
-      }
+  try {
+    await _player.setVolume(_currentVolume);
+    await _player.setAudioSource(
+      ConcatenatingAudioSource(
+        children: _queue.map((song) {
+          final savedLocal = _getLocalPath(song.id) ?? song.localPath;
+          final uri = (savedLocal != null && File(savedLocal).existsSync())
+              ? Uri.file(savedLocal)
+              : Uri.parse(song.getStreamForQuality(_streamQuality));
+
+          return AudioSource.uri(
+            uri,
+            tag: MediaItem(
+              id: song.id,
+              title: song.title,
+              artist: song.artist,
+              album: song.album.isNotEmpty ? song.album : 'Muzix',
+              artUri: song.imageUrl.startsWith('http')
+                  ? Uri.tryParse(song.imageUrl)
+                  : null,
+            ),
+          );
+        }).toList(),
+      ),
+      initialIndex: index,
+    );
+    await _player.play();
+    _recordTrackPlay(_queue[index]);
+  } catch (e) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Playback error: $e')),
+      );
+    }
+  }
+}
+
+
+    
       
       final playlist = ConcatenatingAudioSource(
         useLazyPreparation: true,
