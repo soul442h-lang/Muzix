@@ -1876,10 +1876,13 @@ class _SpotifyShellState extends State<SpotifyShell> {
         );
       },
     );
-  }
 
-  Widget _buildLyricsPane(bool loading, LyricsResult? data, Duration pos,
-      void Function(void Function()) setModalState) {
+  Widget _buildLyricsPane(
+    bool loading,
+    LyricsResult? data,
+    Duration pos,
+    void Function(void Function()) setModalState,
+  ) {
     if (loading) {
       return const Center(
         child: MuzixLoader(size: 64, label: 'Syncing lyrics...'),
@@ -1898,12 +1901,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
         child: Text(
           data.plainLyrics,
           textAlign: TextAlign.center,
-          style:
-              const TextStyle(fontSize: 16, height: 1.7, color: Colors.white70),
+          style: const TextStyle(fontSize: 16, height: 1.7, color: Colors.white70),
         ),
       );
     }
-
     int activeIdx = 0;
     for (int i = 0; i < data.syncedLines.length; i++) {
       if (pos >= data.syncedLines[i].timestamp) {
@@ -1912,7 +1913,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
         break;
       }
     }
-
     return ListView.builder(
       itemCount: data.syncedLines.length,
       itemBuilder: (context, index) {
@@ -1936,7 +1936,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
       },
     );
   }
-Widget _albumImage(String url, double size, {bool dataSaverImages = false}) { 
+
+  Widget _albumImage(String url, double size, {bool dataSaverImages = false}) {
     if (url.isEmpty) {
       return Container(
         width: size,
@@ -1962,5 +1963,7 @@ Widget _albumImage(String url, double size, {bool dataSaverImages = false}) {
     );
   }
 }
+
+  
 
                               
