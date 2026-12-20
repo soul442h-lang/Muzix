@@ -1933,8 +1933,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
       },
     );
   }
-
-  Widget _albumImage(String url, double size) {
+Widget _albumImage(String url, double size, {bool dataSaverImages = false}) { 
     if (url.isEmpty) {
       return Container(
         width: size,
@@ -1943,7 +1942,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
         child: Icon(Icons.music_note, color: Colors.white54, size: size * 0.4),
       );
     }
-    final displayUrl = _dataSaverImages
+    final displayUrl = dataSaverImages
         ? url.replaceAll('500x500', '150x150')
         : url;
     return Image.network(
