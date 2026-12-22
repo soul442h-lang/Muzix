@@ -18,7 +18,7 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
     audioPlayer.playbackEventStream.listen(
       (event) {
         final state = _transformEvent(event);
-        _diag('Playback event: playing=${state.playing}, processing=${state.processingState}, controls=${state.controls.map((c) => c.android ?? c.name).join(',')}, queueIndex=${event.currentIndex}');
+        _diag('Playback event: playing=${state.playing}, processing=${state.processingState}, controlCount=${state.controls.length}, queueIndex=${event.currentIndex}');
         playbackState.add(state);
       },
       onError: (Object error, StackTrace stackTrace) {
