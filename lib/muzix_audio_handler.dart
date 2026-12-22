@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:developer' as developer;
+import 'muzix_diagnostics.dart';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
@@ -38,7 +40,7 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
       _diag('Sequence state changed: hasState=${state != null}, currentIndex=${state?.currentIndex}, sourceTagType=${state?.currentSource?.tag.runtimeType}');
       final tag = state?.currentSource?.tag;
       if (tag is MediaItem) {
-        _diag('Publishing media item: id=${tag.id}, title=${tag.title}, artist=${tag.artist}');
+        _diag('Publishing media item metadata (title and artist intentionally omitted)');
         mediaItem.add(tag.copyWith(duration: audioPlayer.duration));
       }
     });
@@ -148,6 +150,7 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
 
   void _diag(String message, {Object? error, StackTrace? stackTrace}) {
     developer.log(message, name: 'MUZIX_MEDIA_DIAG', error: error, stackTrace: stackTrace);
+    unawaited(MuzixDiagnostics.record('HANDLER: $message${error == null ? '' : ' | errorType=${error.runtimeType}'}'));
   }
 
   PlaybackState _transformEvent(PlaybackEvent event) {
