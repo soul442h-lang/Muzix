@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:audio_service/audio_service.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,37 +12,32 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
 import 'lyrics_service.dart';
 import 'music_service.dart';
-import 'muzix_audio_handler.dart';
 import 'muzix_diagnostics.dart';
 import 'muzix_theme_and_loader.dart';
 
 final AudioPlayer _sharedPlayer = AudioPlayer();
-late final MuzixAudioHandler _audioHandler;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await MuzixDiagnostics.record('APP: Flutter binding initialized');
 
-  // Use one AudioService handler and the same AudioPlayer instance as the UI.
-  // Do not initialise JustAudioBackground as a second media service.
-  await MuzixDiagnostics.record('APP: AudioService.init starting');
+  // Let just_audio_background create and manage the single media session.
+  // Every queued AudioSource below carries a MediaItem tag for notification metadata.
+  await MuzixDiagnostics.record('APP: JustAudioBackground.init starting');
   try {
-    _audioHandler = await AudioService.init(
-      builder: () => MuzixAudioHandler(audioPlayer: _sharedPlayer),
-      config: AudioServiceConfig(
-        androidNotificationChannelId: 'com.muzix.audio.playback',
-        androidNotificationChannelName: 'Muzix Playback',
-        androidNotificationChannelDescription:
-            'Playback controls for music played in Muzix.',
-        androidNotificationOngoing: true,
-        androidStopForegroundOnPause: false,
-        androidShowNotificationBadge: true,
-      ),
+    await JustAudioBackground.init(
+      androidNotificationChannelId: 'liquid.audio',
+      androidNotificationChannelName: 'Playback',
+      androidNotificationChannelDescription:
+          'Playback controls for music played in Muzix.',
+      androidNotificationOngoing: false,
+      androidStopForegroundOnPause: false,
+      androidShowNotificationBadge: true,
     );
-    await MuzixDiagnostics.record('APP: AudioService.init completed');
+    await MuzixDiagnostics.record('APP: JustAudioBackground.init completed');
   } catch (error) {
     await MuzixDiagnostics.record(
-      'APP: AudioService.init FAILED: ${error.runtimeType}',
+      'APP: JustAudioBackground.init FAILED: ${error.runtimeType}',
     );
     rethrow;
   }
@@ -192,24 +187,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
   Future<void> _initAudio() async {
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.music());
-
-    // Android notification and lock-screen buttons control this exact player.
-    _audioHandler.onSkipNext = () async {
-      if (_player.hasNext) {
-        await _player.seekToNext();
-      } else if (_loopMode == LoopMode.all && _queue.isNotEmpty) {
-        await _player.seek(Duration.zero, index: 0);
-      }
-    };
-    _audioHandler.onSkipPrevious = () async {
-      if (_replayOnSkipPrev && _player.position.inSeconds > 3) {
-        await _player.seek(Duration.zero);
-      } else if (_player.hasPrevious) {
-        await _player.seekToPrevious();
-      } else {
-        await _player.seek(Duration.zero);
-      }
-    };
 
     _player.playerStateStream.listen((state) {
       if (!mounted) return;
@@ -826,8 +803,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
       _queue = List.from(list);
       _currentIndex = index;
     });
-    _audioHandler.queue.add(_queue.map(_mediaItemForSong).toList());
-    _audioHandler.mediaItem.add(_mediaItemForSong(_queue[index]));
 
     try {
       _lastRecordedQueueIndex = index;
@@ -886,8 +861,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
         _queue = restoredQueue;
         _currentIndex = restoredIndex;
       }
-      _audioHandler.queue.add(restoredQueue.map(_mediaItemForSong).toList());
-      _audioHandler.mediaItem.add(_mediaItemForSong(restoredQueue[restoredIndex]));
       _lastRecordedQueueIndex = restoredIndex;
       await _player.setAudioSource(
         ConcatenatingAudioSource(
