@@ -133,6 +133,8 @@ def patch_manifest() -> None:
                 opening = opening[:-1] + ' android:foregroundServiceType="mediaPlayback">'
             if 'android:exported=' not in opening:
                 opening = opening[:-1] + ' android:exported="true">'
+            if 'android:stopWithTask=' not in opening:
+                opening = opening[:-1] + ' android:stopWithTask="false">'
             if 'android.media.browse.MediaBrowserService' not in body:
                 body += (
                     '\n            <intent-filter>\n'
