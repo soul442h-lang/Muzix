@@ -24,7 +24,7 @@ Future<void> main() async {
   // Do not initialise JustAudioBackground as a second media service.
   _audioHandler = await AudioService.init(
     builder: () => MuzixAudioHandler(audioPlayer: _sharedPlayer),
-    config: const AudioServiceConfig(
+    config: AudioServiceConfig(
       androidNotificationChannelId: 'com.muzix.audio.playback',
       androidNotificationChannelName: 'Muzix Playback',
       androidNotificationOngoing: true,
