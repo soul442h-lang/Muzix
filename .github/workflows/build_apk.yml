@@ -57,13 +57,55 @@ jobs:
             echo "No KEYSTORE_BASE64 secret found; skipping release signing."
           fi
 
+      - name: Save generated Android manifest
+        run: |
+          mkdir -p build/diagnostics
+          cp android/app/src/main/AndroidManifest.xml build/diagnostics/source-AndroidManifest.xml
+
       - name: Build Release APK
         run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Inspect packaged Android manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK" ] || [ ! -d "$SDK/build-tools" ]; then
+            echo "Android SDK build-tools directory was not found." | tee build/diagnostics/summary.txt
+            exit 1
+          fi
+          AAPT="$(find "$SDK/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          if [ -z "$AAPT" ]; then
+            echo "aapt was not found in Android SDK build-tools." | tee build/diagnostics/summary.txt
+            exit 1
+          fi
+          "$AAPT" dump badging "$APK" > build/diagnostics/apk-badging.txt
+          "$AAPT" dump xmltree "$APK" AndroidManifest.xml > build/diagnostics/packaged-AndroidManifest.txt
+          {
+            echo "Muzix Android media-service diagnostic"
+            echo "Workflow run: ${{ github.run_number }}"
+            echo "Commit: ${{ github.sha }}"
+            echo
+            echo "APK package/version:"
+            grep -m 1 "^package:" build/diagnostics/apk-badging.txt || true
+            echo
+            echo "Relevant entries found in the final packaged manifest:"
+            grep -E "AudioService|AudioServiceActivity|MediaButtonReceiver|FOREGROUND_SERVICE|POST_NOTIFICATIONS|WAKE_LOCK|INTERNET|mediaPlayback|MediaBrowserService|MEDIA_BUTTON" build/diagnostics/packaged-AndroidManifest.txt || true
+          } | tee build/diagnostics/summary.txt
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: muzix-release
           path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Android diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: muzix-android-diagnostics
+          path: build/diagnostics/
           if-no-files-found: error
           retention-days: 14
