@@ -1,3 +1,5 @@
+import 'dart:developer' as developer;
+
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -11,12 +13,16 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
     this.onSkipNext,
     this.onSkipPrevious,
   }) {
+    _diag('Audio handler constructed; player identity=${identityHashCode(audioPlayer)}');
     // Keep Android's media session synchronized with the actual player.
     audioPlayer.playbackEventStream.listen(
       (event) {
-        playbackState.add(_transformEvent(event));
+        final state = _transformEvent(event);
+        _diag('Playback event: playing=${state.playing}, processing=${state.processingState}, controls=${state.controls.map((c) => c.android ?? c.name).join(',')}, queueIndex=${event.currentIndex}');
+        playbackState.add(state);
       },
-      onError: (Object error) {
+      onError: (Object error, StackTrace stackTrace) {
+        _diag('Playback event stream ERROR: $error', error: error, stackTrace: stackTrace);
         playbackState.add(
           PlaybackState(
             controls: const [MediaControl.play],
@@ -29,8 +35,10 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
 
     // Publish metadata from the currently active AudioSource tag.
     audioPlayer.sequenceStateStream.listen((state) {
+      _diag('Sequence state changed: hasState=${state != null}, currentIndex=${state?.currentIndex}, sourceTagType=${state?.currentSource?.tag.runtimeType}');
       final tag = state?.currentSource?.tag;
       if (tag is MediaItem) {
+        _diag('Publishing media item: id=${tag.id}, title=${tag.title}, artist=${tag.artist}');
         mediaItem.add(tag.copyWith(duration: audioPlayer.duration));
       }
     });
@@ -86,13 +94,20 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> play() => audioPlayer.play();
+  Future<void> play() {
+    _diag('Media-session PLAY command received');
+    return audioPlayer.play();
+  }
 
   @override
-  Future<void> pause() => audioPlayer.pause();
+  Future<void> pause() {
+    _diag('Media-session PAUSE command received');
+    return audioPlayer.pause();
+  }
 
   @override
   Future<void> skipToNext() async {
+    _diag('Media-session SKIP NEXT command received');
     if (onSkipNext != null) {
       await onSkipNext!();
     } else if (audioPlayer.hasNext) {
@@ -102,6 +117,7 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> skipToPrevious() async {
+    _diag('Media-session SKIP PREVIOUS command received');
     if (onSkipPrevious != null) {
       await onSkipPrevious!();
     } else if (audioPlayer.hasPrevious) {
@@ -116,6 +132,7 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> stop() async {
+    _diag('Media-session STOP command received');
     await audioPlayer.stop();
 
     playbackState.add(
@@ -127,6 +144,10 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
     );
 
     await super.stop();
+  }
+
+  void _diag(String message, {Object? error, StackTrace? stackTrace}) {
+    developer.log(message, name: 'MUZIX_MEDIA_DIAG', error: error, stackTrace: stackTrace);
   }
 
   PlaybackState _transformEvent(PlaybackEvent event) {
