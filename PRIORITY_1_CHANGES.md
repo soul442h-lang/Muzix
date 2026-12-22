@@ -1,27 +1,35 @@
-# Muzix update summary
+# Muzix recovery and update summary
 
-## Changes included
-- Added a separate persisted liked-song ID list, with a one-time migration from the older combined saved-song list.
-- Unliking a downloaded song no longer deletes its offline file; deleting a download preserves its liked state.
-- Changed downloads to stream into a temporary `.part` file, report progress, validate the response, clean up partial files, and show a retryable failure message.
-- Improved search handling so a successful empty result differs from a failed music-service request; added retry UI and stale-request protection.
-- Removed the second direct play-count recording call; the initial requested track is recorded once and later queue changes are recorded from the player index stream.
-- Persisted and restored the playback queue, track index, and playback position. Restored sessions remain paused.
-- Enabled persistent `just_audio_background` media notification behavior and retained tagged media items for Android media-session metadata and controls.
-- Corrected the launcher asset filename to `assets/icon.png`, configured adaptive launcher icon generation, and included the icon as a Flutter asset.
-- Renamed the existing single-player fade behavior to **Track Fade-out** and explained that it is not a true overlapping crossfade.
-- Hardened downloaded-track metadata parsing and corrected the lyrics cache-key string.
-- Added Dart formatting and Flutter analysis to the GitHub Actions workflow.
-- Updated the app version/build suffix to `2.0.0+5`.
+## Search and connectivity recovery
+- The original and previous updated `music_service.dart` both depended on the same older JioSaavn API hosts. The update now tries a newer documented community API first, then the existing Saavn-compatible hosts.
+- Search now continues to another provider when a server responds with an empty list, an unsupported response shape, or results without playable links.
+- Song parsing accepts both the older Saavn response envelope and the newer documented `data.results` envelope, and handles alternate image, artist, album, and download-link field shapes.
+- The app no longer labels every provider failure as a device internet failure. It displays a music-provider-specific retry message.
+- Official-track ranking is now connected to the actual search results instead of remaining an unused helper.
 
-## Verification limits
-- The ZIP archive integrity was checked successfully.
-- `pubspec.yaml` and the GitHub Actions workflow were parsed as YAML.
-- `scripts/patch_android.py` passed Python syntax compilation and was tested twice against a sample Android manifest/Gradle project to check idempotence and media-service declarations.
-- A lightweight delimiter/string structural check passed for all Dart files. This is not a Dart compiler or analyzer.
-- Flutter and Dart SDKs were not installed in the editing environment. Therefore `flutter pub get`, `dart format`, `flutter analyze`, Android Gradle compilation, APK generation, and real-device background playback tests have NOT been run here. GitHub Actions must complete successfully before treating the APK as build-verified.
+## Android playback integration
+- The app uses one `AudioService` handler connected to the same `AudioPlayer` used by the visible player. It does not initialise a second background media service.
+- Current track metadata, artwork, queue, duration, play/pause, seek, next, and previous actions are published to the Android media session.
+- Notification and lock-screen next/previous actions are connected to the active queue.
+- The Android scaffold patch now adds each required permission independently, so an existing partial manifest cannot accidentally miss `INTERNET` or notification permissions.
 
-## Android installation note
-For an APK to update an existing installation, it must retain the same Android application ID and be signed with the same signing key. Configure the existing keystore as GitHub Actions secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD`, and `KEY_ALIAS`). A different signing key cannot update an already-installed APK in place.
+## Other app updates retained
+- Separate persisted liked-song IDs from downloaded-file state.
+- Stream downloads into temporary `.part` files, show progress, validate responses, and remove partial files after failures.
+- Avoid duplicate initial play-count recording and persist/restore the queue, current index, and playback position.
+- Keep the Track Fade-out label honest; it is not a true overlapping crossfade.
+- Keep the existing UI and launcher icon assets.
+- Add parser tests and run `flutter test` in GitHub Actions.
 
-Android media notifications/lock-screen/system media controls are provided through `just_audio_background` and tagged audio sources. On Android 13+, allow notification permission if Android prompts or if notifications are disabled in system settings. Force-stopping the app from Android Settings will stop background playback, as expected by Android.
+## Important limitations
+- The music API deployments are community-run and unofficial, not guaranteed services. They can be blocked, rate-limited, changed, or discontinued. This update adds fallback handling but cannot guarantee availability of a third-party catalogue. A production-grade app needs a licensed/authorized music provider or user-owned local music.
+- Flutter/Dart SDKs are not installed in the editing environment. The source archive has been inspected and its ZIP/Python/YAML structure checked, but `flutter pub get`, `dart format`, `flutter analyze`, `flutter test`, Android Gradle compilation, APK generation, and real-device playback have not been run here. GitHub Actions must pass, followed by device testing, before calling the APK verified.
+- For in-place APK updates, keep the same Android application ID and signing key as the currently installed APK.
+- Android 13+ may require notification permission. The user must allow notifications for media controls to appear. Force-stopping Muzix from Android Settings stops playback.
+
+
+## Custom playlists (added in this update)
+- Create named playlists from Your Library.
+- Add any displayed song to an existing playlist from its More menu, or create a playlist while adding.
+- Open a playlist, play all tracks in order, remove individual tracks, and delete the playlist.
+- Playlist metadata and song lists persist locally with SharedPreferences. Deleting a playlist does not delete liked songs or downloaded audio files.

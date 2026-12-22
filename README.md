@@ -14,7 +14,9 @@ For an APK to update an existing installation, the Android application ID must r
 
 ## Notes
 
-- Android media notification, lock-screen controls, and system media controls are provided through `just_audio_background` and tagged audio sources.
+- Online music search uses community-run, unofficial JioSaavn-compatible API deployments. Muzix tries multiple documented providers, but their availability and catalogue responses are outside the app's control. For dependable long-term use, connect a licensed music provider or use music files you own.
+
+- Android media notification, lock-screen controls, and system media controls are provided through one `audio_service` handler connected to the same `just_audio` player used by the app UI.
 - Android notification permission may need to be allowed in system settings on Android 13 and later.
 - The current single-player fade is a track fade-out, not a true overlapping crossfade.
 - See `PRIORITY_1_CHANGES.md` for the update summary and verification limitations.

@@ -1,0 +1,20 @@
+MUZIX SOURCE REVIEW NOTES
+
+This archive contains the reviewed source tree from the latest recovery package.
+It is a source archive, not a verified APK. Flutter/Dart were not available in the review environment, so a full Flutter build, tests, and real-device playback test were NOT run.
+
+IMPORTANT FINDINGS
+1. Search and online catalog access are handled in lib/music_service.dart. The updated source tries a newer documented community API first and has fallback hosts and response parsing. These are unofficial community services; uptime, access, and catalogue responses are not guaranteed.
+2. The previous instruction to replace only four Dart files was incomplete. Most app-level integrations and UI wiring are in lib/main.dart. The search recovery is in lib/music_service.dart. Background media controls require lib/muzix_audio_handler.dart plus the Android manifest changes from scripts/patch_android.py.
+3. The archive keeps the existing UI approach and includes the updated audio handler, search service/parser, download flow, session persistence, liked-song state, tests, and build workflow.
+4. Android 13+ notification permission may need to be enabled for Muzix in Android Settings. The manifest declaration alone does not guarantee the runtime permission has been granted.
+5. To install over an existing APK, the Android application ID and signing key must match the installed build.
+
+RECOMMENDED UPLOAD
+Upload/replace the source files at their exact paths from this archive, especially lib/main.dart and lib/music_service.dart. Do not upload the ZIP itself into the lib folder. Preserve assets/icon.png if the currently committed icon is already correct.
+
+VALIDATION PERFORMED
+- ZIP integrity and file list checked.
+- pubspec.yaml parsed successfully.
+- scripts/patch_android.py passed Python syntax compilation.
+- No Flutter SDK or Dart SDK was available; flutter pub get, dart format, flutter analyze, flutter test, Gradle build, and device tests remain to be run by GitHub Actions/device.
