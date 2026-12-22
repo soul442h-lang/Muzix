@@ -11,13 +11,30 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
     this.onSkipNext,
     this.onSkipPrevious,
   }) {
-    audioPlayer.playbackEventStream.map(_transformEvent).pipe(playbackState);
-    audioPlayer.currentIndexStream.listen((index) {
-      final items = queue.value;
-      if (index != null && index >= 0 && index < items.length) {
-        mediaItem.add(items[index].copyWith(duration: audioPlayer.duration));
+    // Keep Android's media session synchronized with the actual player.
+    audioPlayer.playbackEventStream.listen(
+      (event) {
+        playbackState.add(_transformEvent(event));
+      },
+      onError: (Object error) {
+        playbackState.add(
+          PlaybackState(
+            controls: const [MediaControl.play],
+            processingState: AudioProcessingState.error,
+            playing: false,
+          ),
+        );
+      },
+    );
+
+    // Publish metadata from the currently active AudioSource tag.
+    audioPlayer.sequenceStateStream.listen((state) {
+      final tag = state?.currentSource?.tag;
+      if (tag is MediaItem) {
+        mediaItem.add(tag.copyWith(duration: audioPlayer.duration));
       }
     });
+
     audioPlayer.durationStream.listen((duration) {
       final current = mediaItem.value;
       if (current != null) {
@@ -35,27 +52,37 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
     String? url,
     String? filePath,
   }) async {
-    final initialItem = MediaItem(
+    final item = MediaItem(
       id: id,
       title: title,
       artist: artist,
       album: album ?? 'Muzix',
       artUri: artUri,
     );
-    mediaItem.add(initialItem);
 
-    Duration? duration;
-    if (filePath != null && filePath.isNotEmpty) {
-      duration = await audioPlayer.setFilePath(filePath);
-    } else if (url != null && url.isNotEmpty) {
-      duration = await audioPlayer.setUrl(url);
+    mediaItem.add(item);
+
+    try {
+      if (filePath != null && filePath.isNotEmpty) {
+        await audioPlayer.setFilePath(filePath);
+      } else if (url != null && url.isNotEmpty) {
+        await audioPlayer.setUrl(url);
+      } else {
+        throw ArgumentError('A valid audio URL or file path is required.');
+      }
+
+      mediaItem.add(item.copyWith(duration: audioPlayer.duration));
+      await audioPlayer.play();
+    } catch (_) {
+      playbackState.add(
+        PlaybackState(
+          controls: const [MediaControl.play],
+          processingState: AudioProcessingState.error,
+          playing: false,
+        ),
+      );
+      rethrow;
     }
-
-    if (duration != null) {
-      mediaItem.add(initialItem.copyWith(duration: duration));
-    }
-
-    await audioPlayer.play();
   }
 
   @override
@@ -68,6 +95,8 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> skipToNext() async {
     if (onSkipNext != null) {
       await onSkipNext!();
+    } else if (audioPlayer.hasNext) {
+      await audioPlayer.seekToNext();
     }
   }
 
@@ -75,12 +104,20 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> skipToPrevious() async {
     if (onSkipPrevious != null) {
       await onSkipPrevious!();
+    } else if (audioPlayer.hasPrevious) {
+      await audioPlayer.seekToPrevious();
+    } else {
+      await audioPlayer.seek(Duration.zero);
     }
   }
 
   @override
+  Future<void> seek(Duration position) => audioPlayer.seek(position);
+
+  @override
   Future<void> stop() async {
     await audioPlayer.stop();
+
     playbackState.add(
       playbackState.value.copyWith(
         playing: false,
@@ -88,14 +125,13 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
         controls: const [],
       ),
     );
+
     await super.stop();
   }
 
-  @override
-  Future<void> seek(Duration position) => audioPlayer.seek(position);
-
   PlaybackState _transformEvent(PlaybackEvent event) {
     final playing = audioPlayer.playing;
+
     return PlaybackState(
       controls: [
         MediaControl.skipToPrevious,
