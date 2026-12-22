@@ -148,6 +148,25 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
     await super.stop();
   }
 
+  @override
+  Future<void> onTaskRemoved() async {
+    final state = playbackState.value;
+    _diag(
+      'Android task removed: playing=${state.playing}, '
+      'processing=${state.processingState}',
+    );
+
+    // Do not stop an active music session just because the UI task was
+    // dismissed. The audio_service foreground service should keep playing.
+    if (state.playing) {
+      _diag('Task removed while playing; keeping playback active.');
+      return;
+    }
+
+    _diag('Task removed while not playing; stopping idle audio service.');
+    await stop();
+  }
+
   void _diag(String message, {Object? error, StackTrace? stackTrace}) {
     developer.log(message, name: 'MUZIX_MEDIA_DIAG', error: error, stackTrace: stackTrace);
     unawaited(MuzixDiagnostics.record('HANDLER: $message${error == null ? '' : ' | errorType=${error.runtimeType}'}'));

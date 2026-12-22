@@ -25,18 +25,27 @@ Future<void> main() async {
 
   // Use one AudioService handler and the same AudioPlayer instance as the UI.
   // Do not initialise JustAudioBackground as a second media service.
-  _audioHandler = await AudioService.init(
-    builder: () => MuzixAudioHandler(audioPlayer: _sharedPlayer),
-    config: AudioServiceConfig(
-      androidNotificationChannelId: 'com.muzix.audio.playback',
-      androidNotificationChannelName: 'Muzix Playback',
-      androidNotificationOngoing: true,
-      androidStopForegroundOnPause: false,
-      androidShowNotificationBadge: true,
-    ),
-  );
-
-  await MuzixDiagnostics.record('APP: AudioService.init completed');
+  await MuzixDiagnostics.record('APP: AudioService.init starting');
+  try {
+    _audioHandler = await AudioService.init(
+      builder: () => MuzixAudioHandler(audioPlayer: _sharedPlayer),
+      config: AudioServiceConfig(
+        androidNotificationChannelId: 'com.muzix.audio.playback',
+        androidNotificationChannelName: 'Muzix Playback',
+        androidNotificationChannelDescription:
+            'Playback controls for music played in Muzix.',
+        androidNotificationOngoing: true,
+        androidStopForegroundOnPause: false,
+        androidShowNotificationBadge: true,
+      ),
+    );
+    await MuzixDiagnostics.record('APP: AudioService.init completed');
+  } catch (error) {
+    await MuzixDiagnostics.record(
+      'APP: AudioService.init FAILED: ${error.runtimeType}',
+    );
+    rethrow;
+  }
   runApp(const MuzixApp());
 }
 

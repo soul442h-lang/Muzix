@@ -111,6 +111,7 @@ def patch_manifest() -> None:
             '        <service\n'
             '            android:name="com.ryanheise.audioservice.AudioService"\n'
             '            android:foregroundServiceType="mediaPlayback"\n'
+            '            android:stopWithTask="false"\n'
             '            android:exported="true">\n'
             '            <intent-filter>\n'
             '                <action android:name="android.media.browse.MediaBrowserService" />\n'
@@ -133,6 +134,8 @@ def patch_manifest() -> None:
                 opening = opening[:-1] + ' android:foregroundServiceType="mediaPlayback">'
             if 'android:exported=' not in opening:
                 opening = opening[:-1] + ' android:exported="true">'
+            if 'android:stopWithTask=' not in opening:
+                opening = opening[:-1] + ' android:stopWithTask="false">'
             if 'android.media.browse.MediaBrowserService' not in body:
                 body += (
                     '\n            <intent-filter>\n'
