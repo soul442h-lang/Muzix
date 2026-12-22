@@ -146,6 +146,26 @@ def patch_gradle() -> None:
             gradle_gro.write_text(text, encoding="utf-8")
 
 
+def patch_widget_test() -> None:
+    """Replace Flutter's generated template test with one matching MuzixApp."""
+    test_path = Path("test/widget_test.dart")
+    test_path.parent.mkdir(parents=True, exist_ok=True)
+    test_path.write_text(
+        "import 'package:flutter/material.dart';\n"
+        "import 'package:flutter_test/flutter_test.dart';\n"
+        "import 'package:muzix/main.dart';\n\n"
+        "void main() {\n"
+        "  testWidgets('Muzix app builds successfully', (WidgetTester tester) async {\n"
+        "    await tester.pumpWidget(const MuzixApp());\n"
+        "    expect(find.byType(MaterialApp), findsOneWidget);\n"
+        "  });\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    print("Created/updated test/widget_test.dart for MuzixApp")
+
+
 if __name__ == "__main__":
     patch_manifest()
     patch_gradle()
+    patch_widget_test()
