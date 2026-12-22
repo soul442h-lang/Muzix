@@ -26,15 +26,8 @@ jobs:
 
       - name: Verify App Icon Asset
         run: |
-          pwd
-          git ls-files | grep -i 'icon' || true
-          if [ ! -f assets/icon.png ]; then
-            mkdir -p assets
-            git show HEAD:assets/icon.png > assets/icon.png 2>/dev/null || true
-          fi
-          head -c 120 assets/icon.png 2>/dev/null | tr -dc '[:print:]' || true
-          echo ""
-          ls -la assets/icon.png || echo "assets/icon.png still not readable on disk"
+          test -s assets/icon.png
+          file assets/icon.png
 
       - name: Create Android Scaffold & Patch Manifest
         run: |
@@ -44,27 +37,9 @@ jobs:
           python3 scripts/patch_android.py
           sed -i 's/android:label="[^"]*"/android:label="Muzix"/' android/app/src/main/AndroidManifest.xml
           flutter pub get
-
-          ICON_OK=0
-          python3 -m pip install --break-system-packages -q pillow || true
-          if python3 - <<'EOF'
-          from pathlib import Path
-          from PIL import Image
-          p = Path("assets/icon.png")
-          with Image.open(p) as im:
-              im = im.convert("RGBA")
-              im.save(p, format="PNG")
-          print("Converted assets/icon.png to valid PNG via Pillow.")
-          EOF
-          then
-            ICON_OK=1
-          fi
-
-          if [ "$ICON_OK" -eq 1 ]; then
-            dart run flutter_launcher_icons || echo "flutter_launcher_icons skipped; keeping default icons."
-          else
-            echo "Skipping flutter_launcher_icons because assets/icon.png is unreadable."
-          fi
+          dart run flutter_launcher_icons
+          dart format lib
+          flutter analyze --no-fatal-infos --no-fatal-warnings
 
       - name: Configure Release Keystore Signing
         env:
@@ -89,3 +64,5 @@ jobs:
         with:
           name: muzix-release
           path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
