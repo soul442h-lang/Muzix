@@ -54,11 +54,20 @@ class MuzixDownloadManager {
     final raw = prefs.getString(_prefsKey);
     if (raw == null || raw.isEmpty) return [];
 
-    final List<dynamic> decoded = jsonDecode(raw) as List<dynamic>;
+    List<dynamic> decoded;
+    try {
+      final value = jsonDecode(raw);
+      if (value is! List) return [];
+      decoded = value;
+    } catch (_) {
+      await prefs.remove(_prefsKey);
+      return [];
+    }
     final validItems = <MuzixDownloadItem>[];
 
     for (final entry in decoded) {
-      final item = MuzixDownloadItem.fromJson(entry as Map<String, dynamic>);
+      if (entry is! Map) continue;
+      final item = MuzixDownloadItem.fromJson(Map<String, dynamic>.from(entry));
       if (item.filePath.isNotEmpty && await File(item.filePath).exists()) {
         validItems.add(item);
       }

@@ -121,6 +121,9 @@ class Song {
 }
 
 class MusicService {
+  String? lastSearchError;
+  bool lastSearchHadSuccessfulResponse = false;
+
   static const List<String> _baseUrls = [
     'https://saavn.dev/api',
     'https://jiosaavn-api-privatecvc2.vercel.app',
@@ -164,29 +167,47 @@ class MusicService {
 
   Future<List<Song>> searchSongs(String query, {int limit = 25}) async {
     final cleanQuery = query.trim();
+    lastSearchError = null;
+    lastSearchHadSuccessfulResponse = false;
     if (cleanQuery.isEmpty) return [];
 
+    Object? lastError;
     for (final baseUrl in _baseUrls) {
       try {
         final uri = Uri.parse(
-            '$baseUrl/search/songs?query=${Uri.encodeComponent(cleanQuery)}&limit=35');
-        final response = await http.get(uri).timeout(const Duration(seconds: 8));
-
-        if (response.statusCode == 200) {
-          final decoded = jsonDecode(response.body);
-          final results = decoded['data']?['results'] as List?;
-          if (results != null && results.isNotEmpty) {
-            final parsed = results
-                .map((item) => Song.fromApiJson(item))
-                .where((s) => s.streamUrl.isNotEmpty)
-                .toList();
-
-            return _filterAndRankOriginalSongs(parsed, cleanQuery, limit);
-          }
+          '$baseUrl/search/songs?query=${Uri.encodeComponent(cleanQuery)}&limit=35',
+        );
+        final response = await http.get(uri).timeout(const Duration(seconds: 12));
+        if (response.statusCode != 200) {
+          lastError = 'Music server returned HTTP ${response.statusCode}.';
+          continue;
         }
-      } catch (_) {
-        continue;
+
+        final decoded = jsonDecode(response.body);
+        if (decoded is! Map<String, dynamic>) {
+          lastError = 'The music server returned an unexpected response.';
+          continue;
+        }
+        lastSearchHadSuccessfulResponse = true;
+        final data = decoded['data'];
+        final results = data is Map ? data['results'] : null;
+        if (results is! List || results.isEmpty) return [];
+
+        final parsed = results
+            .whereType<Map>()
+            .map((item) => Song.fromApiJson(Map<String, dynamic>.from(item)))
+            .where((song) => song.id.isNotEmpty && song.streamUrl.isNotEmpty)
+            .toList();
+        return _filterAndRankOriginalSongs(parsed, cleanQuery, limit);
+      } catch (error) {
+        lastError = error;
       }
+    }
+
+    if (!lastSearchHadSuccessfulResponse) {
+      lastSearchError = lastError is http.ClientException
+          ? 'Could not connect to the music service. Check your internet connection.'
+          : 'Unable to reach the music service. Please try again.';
     }
     return [];
   }

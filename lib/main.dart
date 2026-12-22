@@ -12,37 +12,17 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'lyrics_service.dart';
 import 'music_service.dart';
-import 'muzix_audio_handler.dart';
 import 'muzix_theme_and_loader.dart';
 
 final AudioPlayer _sharedPlayer = AudioPlayer();
-MuzixAudioHandler? muzixAudioHandler;
-
-Future<MuzixAudioHandler?> initAudioHandlerSafe(AudioPlayer sharedPlayer) async {
-  try {
-    return await AudioService.init(
-      builder: () => MuzixAudioHandler(audioPlayer: sharedPlayer),
-      config: const AudioServiceConfig(
-        androidNotificationChannelId: 'com.muzix.channel.audio',
-        androidNotificationChannelName: 'Muzix Playback',
-        androidNotificationOngoing: true,
-        androidStopForegroundOnPause: true,
-      ),
-    ).timeout(const Duration(seconds: 5));
-  } catch (_) {
-    return null;
-  }
-}
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await JustAudioBackground.init(
     androidNotificationChannelId: 'muzix.audio',
     androidNotificationChannelName: 'Playback',
-    androidNotificationOngoing: false,
+    androidNotificationOngoing: true,
     androidStopForegroundOnPause: false,
-    androidNotificationIcon: 'drawable/ic_stat_music',
   );
 
   runApp(const MuzixApp());
@@ -111,10 +91,15 @@ class _SpotifyShellState extends State<SpotifyShell> {
   // Search State
   List<Song> _searchResults = [];
   bool _searchLoading = false;
+  bool _hasSearched = false;
+  String? _searchError;
+  int _searchRequestId = 0;
 
   // Library & Wrapped Stats
   List<Song> _savedSongs = [];
+  final Set<String> _likedSongIds = {};
   final Set<String> _downloadingIds = {};
+  final Map<String, double> _downloadProgress = {};
   int _totalListeningSeconds = 0;
   Map<String, int> _songPlayCounts = {};
   Map<String, String> _songTitlesCache = {};
@@ -131,6 +116,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   bool _isCrossfading = false;
+  int _lastRecordedQueueIndex = -1;
+  late Future<void> _audioReady;
 
   Song? get _currentSong =>
       (_currentIndex >= 0 && _currentIndex < _queue.length)
@@ -146,7 +133,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
   @override
   void initState() {
     super.initState();
-    _initAudio();
+    _audioReady = _initAudio();
     _loadPreferencesAndData();
     _startListeningTracker();
     _player.playbackEventStream.listen(
@@ -165,6 +152,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
         _totalListeningSeconds += 5;
         final prefs = await SharedPreferences.getInstance();
         await prefs.setInt('wrapped_total_sec', _totalListeningSeconds);
+      }
+      if (_queue.isNotEmpty) {
+        await _persistPlaybackSession();
       }
     });
   }
@@ -185,20 +175,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
     _player.currentIndexStream.listen((idx) {
       if (mounted && idx != null && idx >= 0 && idx < _queue.length) {
         setState(() => _currentIndex = idx);
-        _recordTrackPlay(_queue[idx]);
-        if (muzixAudioHandler != null) {
-          final current = _queue[idx];
-          muzixAudioHandler!.mediaItem.add(
-            MediaItem(
-              id: current.id,
-              title: current.title,
-              artist: current.artist,
-              album: current.album.isNotEmpty ? current.album : 'Muzix',
-              artUri: current.imageUrl.isNotEmpty
-                  ? Uri.tryParse(current.imageUrl)
-                  : null,
-            ),
-          );
+        if (idx != _lastRecordedQueueIndex) {
+          _lastRecordedQueueIndex = idx;
+          _recordTrackPlay(_queue[idx]);
         }
       }
     });
@@ -267,6 +246,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     });
 
     final rawSaved = prefs.getStringList('saved_songs_v2') ?? [];
+    final storedLikedIds = prefs.getStringList('liked_song_ids_v1');
     final loadedSaved = <Song>[];
     for (final item in rawSaved) {
       final s = Song.fromSavedJson(jsonDecode(item));
@@ -281,6 +261,18 @@ class _SpotifyShellState extends State<SpotifyShell> {
         .map((e) => Song.fromSavedJson(jsonDecode(e)))
         .toList();
 
+    if (storedLikedIds != null) {
+      _likedSongIds
+        ..clear()
+        ..addAll(storedLikedIds);
+    } else {
+      // One-time migration: older versions stored liked and downloaded songs together.
+      _likedSongIds
+        ..clear()
+        ..addAll(loadedSaved.map((song) => song.id));
+      await prefs.setStringList('liked_song_ids_v1', _likedSongIds.toList());
+    }
+
     if (mounted) {
       setState(() {
         _savedSongs = loadedSaved;
@@ -290,6 +282,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
       });
     }
 
+    await _audioReady;
+    if (_loadLastSessionOnStart) {
+      await _restorePlaybackSession(prefs);
+    }
     await _loadHomeData();
   }
 
@@ -332,20 +328,26 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   Future<void> _toggleLike(Song song) async {
-    final idx = _savedSongs.indexWhere((s) => s.id == song.id);
     setState(() {
-      if (idx != -1) {
-        if (!_savedSongs[idx].isDownloaded) {
-          _savedSongs.removeAt(idx);
+      if (_likedSongIds.contains(song.id)) {
+        _likedSongIds.remove(song.id);
+        // Keep the song in the library if its offline file still exists.
+        if (_getLocalPath(song.id) == null) {
+          _savedSongs.removeWhere((saved) => saved.id == song.id);
         }
       } else {
-        _savedSongs.insert(0, song);
+        _likedSongIds.add(song.id);
+        if (!_savedSongs.any((saved) => saved.id == song.id)) {
+          _savedSongs.insert(0, song);
+        }
       }
     });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('liked_song_ids_v1', _likedSongIds.toList());
     await _persistSavedSongs();
   }
 
-  bool _isLiked(Song song) => _savedSongs.any((s) => s.id == song.id);
+  bool _isLiked(Song song) => _likedSongIds.contains(song.id);
 
   String? _getLocalPath(String id) {
     final idx = _savedSongs.indexWhere((s) => s.id == id);
@@ -368,6 +370,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
       song.localPath = null;
       if (idx != -1) {
         _savedSongs[idx].localPath = null;
+        if (!_likedSongIds.contains(song.id)) {
+          _savedSongs.removeAt(idx);
+        }
       }
     });
     await _persistSavedSongs();
@@ -379,56 +384,86 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   Future<void> _downloadSong(Song song) async {
-    if (_downloadingIds.contains(song.id) || _getLocalPath(song.id) != null) {
-      return;
-    }
+    if (_downloadingIds.contains(song.id) || _getLocalPath(song.id) != null) return;
+    setState(() {
+      _downloadingIds.add(song.id);
+      _downloadProgress[song.id] = -1;
+    });
 
-    setState(() => _downloadingIds.add(song.id));
+    final client = http.Client();
+    String? temporaryPath;
     try {
       final dir = await getApplicationDocumentsDirectory();
-      final filePath = '${dir.path}/muzix_${song.id}.m4a';
-      final url = song.getStreamForQuality(_streamQuality);
-      final response = await http
-          .get(Uri.parse(url))
-          .timeout(const Duration(seconds: 30));
-
-      if (response.statusCode == 200) {
-        final file = File(filePath);
-        await file.writeAsBytes(response.bodyBytes);
-
-        song.localPath = filePath;
-        final existingIdx = _savedSongs.indexWhere((s) => s.id == song.id);
-        setState(() {
-          if (existingIdx != -1) {
-            _savedSongs[existingIdx].localPath = filePath;
-          } else {
-            _savedSongs.insert(0, song);
-          }
-        });
-        await _persistSavedSongs();
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: MuzixColors.cobaltBlue,
-              content: Text(
-                'Downloaded "${song.title}" for offline listening',
-                style: const TextStyle(
-                    color: Colors.white, fontWeight: FontWeight.bold),
-              ),
-            ),
-          );
-        }
+      final safeId = song.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final filePath = '${dir.path}/muzix_$safeId.m4a';
+      temporaryPath = '$filePath.part';
+      final request = http.Request('GET', Uri.parse(song.getStreamForQuality(_streamQuality)));
+      final response = await client.send(request).timeout(const Duration(seconds: 45));
+      if (response.statusCode != 200) {
+        throw HttpException('Download server returned HTTP ${response.statusCode}.');
       }
-    } catch (e) {
+
+      final totalBytes = response.contentLength ?? 0;
+      var receivedBytes = 0;
+      final tempFile = File(temporaryPath);
+      if (await tempFile.exists()) await tempFile.delete();
+      final sink = tempFile.openWrite();
+      try {
+        await for (final chunk in response.stream.timeout(const Duration(seconds: 45))) {
+          sink.add(chunk);
+          receivedBytes += chunk.length;
+          if (mounted && totalBytes > 0) {
+            setState(() => _downloadProgress[song.id] =
+                (receivedBytes / totalBytes).clamp(0.0, 1.0).toDouble());
+          }
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+      if (receivedBytes == 0 || !await tempFile.exists()) {
+        throw const FileSystemException('The downloaded audio file is empty.');
+      }
+      final finalFile = File(filePath);
+      if (await finalFile.exists()) await finalFile.delete();
+      await tempFile.rename(filePath);
+
+      song.localPath = filePath;
+      final existingIdx = _savedSongs.indexWhere((saved) => saved.id == song.id);
+      setState(() {
+        if (existingIdx >= 0) {
+          _savedSongs[existingIdx].localPath = filePath;
+        } else {
+          _savedSongs.insert(0, song);
+        }
+      });
+      await _persistSavedSongs();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Download failed: $e')),
+          SnackBar(
+            backgroundColor: MuzixColors.cobaltBlue,
+            content: Text('Downloaded "${song.title}" for offline listening',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          ),
+        );
+      }
+    } catch (error) {
+      if (temporaryPath != null) {
+        final partial = File(temporaryPath);
+        if (await partial.exists()) await partial.delete();
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Download failed. Please retry. ($error)')),
         );
       }
     } finally {
+      client.close();
       if (mounted) {
-        setState(() => _downloadingIds.remove(song.id));
+        setState(() {
+          _downloadingIds.remove(song.id);
+          _downloadProgress.remove(song.id);
+        });
       }
     }
   }
@@ -452,14 +487,19 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
   Future<void> _performSearch(String query) async {
     if (query.trim().isEmpty) return;
-    setState(() => _searchLoading = true);
-    final res = await _musicService.searchSongs(query, limit: 25);
-    if (mounted) {
-      setState(() {
-        _searchResults = res;
-        _searchLoading = false;
-      });
-    }
+    final requestId = ++_searchRequestId;
+    setState(() {
+      _searchLoading = true;
+      _hasSearched = true;
+      _searchError = null;
+    });
+    final results = await _musicService.searchSongs(query, limit: 25);
+    if (!mounted || requestId != _searchRequestId) return;
+    setState(() {
+      _searchResults = results;
+      _searchError = _musicService.lastSearchError;
+      _searchLoading = false;
+    });
   }
 
   AudioSource _buildAudioSource(Song song) {
@@ -489,6 +529,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     });
 
     try {
+      _lastRecordedQueueIndex = index;
       await _player.setVolume(_currentVolume);
       await _player.setAudioSource(
         ConcatenatingAudioSource(
@@ -514,14 +555,73 @@ class _SpotifyShellState extends State<SpotifyShell> {
         ),
         initialIndex: index,
       );
+      await _recordTrackPlay(_queue[index]);
       await _player.play();
-      _recordTrackPlay(_queue[index]);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Playback error: $e')),
         );
       }
+    }
+  }
+
+  Future<void> _persistPlaybackSession() async {
+    if (_queue.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        'playback_queue_v1',
+        _queue.map((song) => jsonEncode(song.toJson())).toList(),
+      );
+      await prefs.setInt('playback_index_v1', _currentIndex);
+      await prefs.setInt('playback_position_ms_v1', _position.inMilliseconds);
+    } catch (_) {
+      // Session persistence is best-effort and must never interrupt playback.
+    }
+  }
+
+  Future<void> _restorePlaybackSession(SharedPreferences prefs) async {
+    final rawQueue = prefs.getStringList('playback_queue_v1');
+    if (rawQueue == null || rawQueue.isEmpty) return;
+    try {
+      final restoredQueue = rawQueue
+          .map((entry) => Song.fromSavedJson(
+              Map<String, dynamic>.from(jsonDecode(entry) as Map)))
+          .where((song) => song.id.isNotEmpty)
+          .toList();
+      if (restoredQueue.isEmpty) return;
+      final storedIndex = prefs.getInt('playback_index_v1') ?? 0;
+      final restoredIndex = storedIndex.clamp(0, restoredQueue.length - 1).toInt();
+      final storedPosition = prefs.getInt('playback_position_ms_v1') ?? 0;
+      if (mounted) {
+        setState(() {
+          _queue = restoredQueue;
+          _currentIndex = restoredIndex;
+        });
+      } else {
+        _queue = restoredQueue;
+        _currentIndex = restoredIndex;
+      }
+      _lastRecordedQueueIndex = restoredIndex;
+      await _player.setAudioSource(
+        ConcatenatingAudioSource(
+          children: restoredQueue.map(_buildAudioSource).toList(),
+        ),
+        initialIndex: restoredIndex,
+        initialPosition: Duration(milliseconds: storedPosition < 0 ? 0 : storedPosition),
+      );
+      await _player.pause();
+      if (mounted) {
+        setState(() {
+          _position = Duration(milliseconds: storedPosition < 0 ? 0 : storedPosition);
+          _isPlaying = false;
+        });
+      }
+    } catch (_) {
+      await prefs.remove('playback_queue_v1');
+      await prefs.remove('playback_index_v1');
+      await prefs.remove('playback_position_ms_v1');
     }
   }
 
@@ -541,6 +641,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
   @override
   void dispose() {
     _statsTimer?.cancel();
+    _persistPlaybackSession();
     _searchController.dispose();
     super.dispose();
   }
@@ -880,7 +981,13 @@ class _SpotifyShellState extends State<SpotifyShell> {
                         icon: const Icon(Icons.clear, color: Colors.black87),
                         onPressed: () {
                           _searchController.clear();
-                          setState(() => _searchResults = []);
+                          _searchRequestId++;
+                          setState(() {
+                            _searchResults = [];
+                            _searchLoading = false;
+                            _searchError = null;
+                            _hasSearched = false;
+                          });
                         },
                       )
                     : null,
@@ -904,7 +1011,32 @@ class _SpotifyShellState extends State<SpotifyShell> {
                         itemBuilder: (context, index) =>
                             _buildSongTile(_searchResults, index),
                       )
-                    : GridView.builder(
+                    : _hasSearched
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(_searchError == null ? Icons.search_off : Icons.wifi_off,
+                                      color: Colors.white54, size: 42),
+                                  const SizedBox(height: 12),
+                                  Text(_searchError ?? 'No songs found. Try another search.',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(color: Colors.white70)),
+                                  if (_searchError != null) ...[
+                                    const SizedBox(height: 12),
+                                    ElevatedButton.icon(
+                                      onPressed: () => _performSearch(_searchController.text),
+                                      icon: const Icon(Icons.refresh),
+                                      label: const Text('Retry'),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          )
+                        : GridView.builder(
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 98),
                         itemCount: genres.length,
                         gridDelegate:
@@ -1033,7 +1165,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                           TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
                     ),
                     Text(
-                      '${_savedSongs.length} saved • ${_savedSongs.where((s) => s.isDownloaded).length} offline',
+                      '${_likedSongIds.length} liked • ${_savedSongs.where((s) => s.isDownloaded).length} offline',
                       style:
                           const TextStyle(color: Colors.white, fontSize: 13),
                     ),
@@ -1159,7 +1291,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
               _saveSetting('amoledBlack', v);
             },
           ),
-          _sectionHeader('Audio, Crossfade & Data Saver'),
+          _sectionHeader('Audio & Data Saver'),
           ListTile(
             title: const Text('Streaming & Download Quality'),
             subtitle: Text('Current: $_streamQuality'),
@@ -1178,8 +1310,12 @@ class _SpotifyShellState extends State<SpotifyShell> {
             ),
           ),
           ListTile(
-            title: Text('Smooth Crossfade (${_crossfadeSeconds}s)'),
-            subtitle: Slider(
+            title: Text('Track Fade-out (${_crossfadeSeconds}s)'),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Fades the current track before the next one. True overlapping crossfade is not implemented.'),
+                Slider(
               activeColor: MuzixColors.cobaltBlue,
               min: 0,
               max: 8,
@@ -1189,6 +1325,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 setState(() => _crossfadeSeconds = v.toInt());
                 _saveSetting('crossfadeSeconds', v.toInt());
               },
+                ),
+              ],
             ),
           ),
           SwitchListTile(
@@ -1355,7 +1493,17 @@ class _SpotifyShellState extends State<SpotifyShell> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (downloading)
-            const MuzixLoader(size: 24)
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                value: (_downloadProgress[song.id] ?? -1) < 0
+                    ? null
+                    : _downloadProgress[song.id],
+                color: MuzixColors.cobaltBlue,
+              ),
+            )
           else
             IconButton(
               icon: Icon(

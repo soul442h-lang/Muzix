@@ -24,7 +24,7 @@ class LyricsService {
   Future<LyricsResult> fetchLyrics(String title, String artist) async {
     final cleanTitle = title.split('(').first.split('-').first.trim();
     final primaryArtist = artist.split(',').first.trim();
-    final key = '${cleanTitle.toLowerCase()}\vert{}${primaryArtist.toLowerCase()}';
+    final key = '${cleanTitle.toLowerCase()}::${primaryArtist.toLowerCase()}';
 
     if (_cache.containsKey(key)) return _cache[key]!;
 
