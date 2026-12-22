@@ -149,10 +149,16 @@ class _SpotifyShellState extends State<SpotifyShell> {
     _startListeningTracker();
     _player.playbackEventStream.listen(
       (_) {},
-      onError: (Object e, StackTrace s) async {
+      onError: (Object error) async {
+        // Try the next queued track after a playback failure. The audio
+        // handler separately publishes the error state to Android.
         if (!_player.hasNext) return;
-        await _player.seekToNext();
-        await _player.play();
+        try {
+          await _player.seekToNext();
+          await _player.play();
+        } catch (_) {
+          // Keep the failure contained; the handler reports media-session state.
+        }
       },
     );
   }
@@ -176,7 +182,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
     // Android notification and lock-screen buttons control this exact player.
     _audioHandler.onSkipNext = () async {
-      if (_player.hasNext) await _player.seekToNext();
+      if (_player.hasNext) {
+        await _player.seekToNext();
+      } else if (_loopMode == LoopMode.all && _queue.isNotEmpty) {
+        await _player.seek(Duration.zero, index: 0);
+      }
     };
     _audioHandler.onSkipPrevious = () async {
       if (_replayOnSkipPrev && _player.position.inSeconds > 3) {
@@ -786,13 +796,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
   AudioSource _buildAudioSource(Song song) {
     final savedLocal = _getLocalPath(song.id) ?? song.localPath;
-    final tag = MediaItem(
-      id: song.id,
-      album: song.album.isNotEmpty ? song.album : 'Muzix',
-      title: song.title,
-      artist: song.artist,
-      artUri: song.imageUrl.isNotEmpty ? Uri.parse(song.imageUrl) : null,
-    );
+    final tag = _mediaItemForSong(song);
 
     if (savedLocal != null && File(savedLocal).existsSync()) {
       return AudioSource.file(savedLocal, tag: tag);
@@ -817,25 +821,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
       await _player.setVolume(_currentVolume);
       await _player.setAudioSource(
         ConcatenatingAudioSource(
-          children: _queue.map((song) {
-            final savedLocal = _getLocalPath(song.id) ?? song.localPath;
-            final uri = (savedLocal != null && File(savedLocal).existsSync())
-                ? Uri.file(savedLocal)
-                : Uri.parse(song.getStreamForQuality(_streamQuality));
-
-            return AudioSource.uri(
-              uri,
-              tag: MediaItem(
-                id: song.id,
-                title: song.title,
-                artist: song.artist,
-                album: song.album.isNotEmpty ? song.album : 'Muzix',
-                artUri: song.imageUrl.startsWith('http')
-                    ? Uri.tryParse(song.imageUrl)
-                    : null,
-              ),
-            );
-          }).toList(),
+          children: _queue.map(_buildAudioSource).toList(),
         ),
         initialIndex: index,
       );
