@@ -30,27 +30,32 @@ def patch_manifest() -> None:
     else:
         print("Note: .MainActivity not found (may already be patched)")
 
-    services = (
-        '        <service\n'
-        '            android:name="com.ryanheise.audioservice.AudioService"\n'
-        '            android:foregroundServiceType="mediaPlayback"\n'
-        '            android:exported="true">\n'
-        '            <intent-filter>\n'
-        '                <action android:name="android.media.browse.MediaBrowserService" />\n'
-        '            </intent-filter>\n'
-        '        </service>\n'
-        '        <receiver\n'
-        '            android:name="com.ryanheise.audioservice.MediaButtonReceiver"\n'
-        '            android:exported="true">\n'
-        '            <intent-filter>\n'
-        '                <action android:name="android.intent.action.MEDIA_BUTTON" />\n'
-        '            </intent-filter>\n'
-        '        </receiver>\n'
-        '    </application>'
-    )
-    if "com.ryanheise.audioservice.AudioService" not in xml:
-        xml = xml.replace("</application>", services, 1)
-        print("Added AudioService and MediaButtonReceiver")
+    if 'android:name="com.ryanheise.audioservice.AudioService"' not in xml:
+        service = (
+            '        <service\n'
+            '            android:name="com.ryanheise.audioservice.AudioService"\n'
+            '            android:foregroundServiceType="mediaPlayback"\n'
+            '            android:exported="true">\n'
+            '            <intent-filter>\n'
+            '                <action android:name="android.media.browse.MediaBrowserService" />\n'
+            '            </intent-filter>\n'
+            '        </service>\n'
+        )
+        xml = xml.replace("</application>", service + "    </application>", 1)
+        print("Added AudioService")
+
+    if 'android:name="com.ryanheise.audioservice.MediaButtonReceiver"' not in xml:
+        receiver = (
+            '        <receiver\n'
+            '            android:name="com.ryanheise.audioservice.MediaButtonReceiver"\n'
+            '            android:exported="true">\n'
+            '            <intent-filter>\n'
+            '                <action android:name="android.intent.action.MEDIA_BUTTON" />\n'
+            '            </intent-filter>\n'
+            '        </receiver>\n'
+        )
+        xml = xml.replace("</application>", receiver + "    </application>", 1)
+        print("Added MediaButtonReceiver")
 
     manifest_path.write_text(xml, encoding="utf-8")
 
