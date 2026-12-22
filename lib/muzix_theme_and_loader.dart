@@ -1,4 +1,3 @@
-
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
@@ -67,7 +66,7 @@ class _MuzixLoaderState extends State<MuzixLoader>
                   : 1.0;
 
               return Opacity(
-                opacity: fadeOut.clamp(0.15, 1.0),
+                opacity: fadeOut.clamp(0.15, 1.0).toDouble(),
                 child: SizedBox(
                   width: widget.size,
                   height: widget.size,
@@ -172,7 +171,7 @@ class _MuzixBeatVisualizerState extends State<MuzixBeatVisualizer>
 
               return Container(
                 width: 3.2,
-                height: (widget.height * wave).clamp(4.0, widget.height),
+                height: (widget.height * wave).clamp(4.0, widget.height).toDouble(),
                 margin: const EdgeInsets.symmetric(horizontal: 2),
                 decoration: BoxDecoration(
                   color: color,
@@ -443,7 +442,7 @@ class WatercolorClefPainter extends CustomPainter {
     canvas.drawPath(animatedClef, highlightPaint);
 
     if (!compact && progress > 0.35) {
-      final noteAlpha = ((progress - 0.35) / 0.65).clamp(0.0, 1.0);
+      final noteAlpha = ((progress - 0.35) / 0.65).clamp(0.0, 1.0).toDouble();
       _drawNote(canvas, const Offset(cx - 32, cy - 55), MuzixColors.crimsonRed, noteAlpha);
       _drawNote(canvas, const Offset(cx + 44, cy - 12), MuzixColors.cobaltBlue, noteAlpha);
       _drawNote(canvas, const Offset(cx + 65, cy - 20), MuzixColors.warmAmber, noteAlpha);

@@ -1,4 +1,3 @@
-
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -13,6 +12,18 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
     this.onSkipPrevious,
   }) {
     audioPlayer.playbackEventStream.map(_transformEvent).pipe(playbackState);
+    audioPlayer.currentIndexStream.listen((index) {
+      final items = queue.value;
+      if (index != null && index >= 0 && index < items.length) {
+        mediaItem.add(items[index].copyWith(duration: audioPlayer.duration));
+      }
+    });
+    audioPlayer.durationStream.listen((duration) {
+      final current = mediaItem.value;
+      if (current != null) {
+        mediaItem.add(current.copyWith(duration: duration));
+      }
+    });
   }
 
   Future<void> playTrack({

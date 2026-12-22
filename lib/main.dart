@@ -7,22 +7,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
-import 'package:just_audio_background/just_audio_background.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'lyrics_service.dart';
 import 'music_service.dart';
+import 'muzix_audio_handler.dart';
 import 'muzix_theme_and_loader.dart';
 
 final AudioPlayer _sharedPlayer = AudioPlayer();
+late final MuzixAudioHandler _audioHandler;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  await JustAudioBackground.init(
-    androidNotificationChannelId: 'muzix.audio',
-    androidNotificationChannelName: 'Playback',
-    androidNotificationOngoing: true,
-    androidStopForegroundOnPause: false,
+  // Use one AudioService handler and the same AudioPlayer instance as the UI.
+  // Do not initialise JustAudioBackground as a second media service.
+  _audioHandler = await AudioService.init(
+    builder: () => MuzixAudioHandler(audioPlayer: _sharedPlayer),
+    config: const AudioServiceConfig(
+      androidNotificationChannelId: 'com.muzix.audio.playback',
+      androidNotificationChannelName: 'Muzix Playback',
+      androidNotificationOngoing: true,
+      androidStopForegroundOnPause: false,
+      androidShowNotificationBadge: true,
+    ),
   );
 
   runApp(const MuzixApp());
@@ -97,6 +105,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
   // Library & Wrapped Stats
   List<Song> _savedSongs = [];
+  // Custom playlists are stored as JSON in SharedPreferences. Each playlist
+  // keeps complete song metadata so it can be played after an app restart.
+  List<Map<String, dynamic>> _playlists = [];
   final Set<String> _likedSongIds = {};
   final Set<String> _downloadingIds = {};
   final Map<String, double> _downloadProgress = {};
@@ -163,6 +174,20 @@ class _SpotifyShellState extends State<SpotifyShell> {
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.music());
 
+    // Android notification and lock-screen buttons control this exact player.
+    _audioHandler.onSkipNext = () async {
+      if (_player.hasNext) await _player.seekToNext();
+    };
+    _audioHandler.onSkipPrevious = () async {
+      if (_replayOnSkipPrev && _player.position.inSeconds > 3) {
+        await _player.seek(Duration.zero);
+      } else if (_player.hasPrevious) {
+        await _player.seekToPrevious();
+      } else {
+        await _player.seek(Duration.zero);
+      }
+    };
+
     _player.playerStateStream.listen((state) {
       if (!mounted) return;
       setState(() {
@@ -193,6 +218,17 @@ class _SpotifyShellState extends State<SpotifyShell> {
     });
   }
 
+  MediaItem _mediaItemForSong(Song song, {Duration? duration}) => MediaItem(
+        id: song.id,
+        title: song.title,
+        artist: song.artist,
+        album: song.album.isNotEmpty ? song.album : 'Muzix',
+        artUri: song.imageUrl.startsWith('http')
+            ? Uri.tryParse(song.imageUrl)
+            : null,
+        duration: duration,
+      );
+
   Future<void> _handleSmoothCrossfade(Duration pos) async {
     if (_crossfadeSeconds <= 0 ||
         !_isPlaying ||
@@ -206,7 +242,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
     if (remainingMs > 0 && remainingMs <= fadeWindowMs) {
       _isCrossfading = true;
-      final ratio = (remainingMs / fadeWindowMs).clamp(0.05, 1.0);
+      final ratio = (remainingMs / fadeWindowMs).clamp(0.05, 1.0).toDouble();
       await _player.setVolume(ratio * _currentVolume);
     } else if (_isCrossfading && remainingMs > fadeWindowMs) {
       _isCrossfading = false;
@@ -245,6 +281,36 @@ class _SpotifyShellState extends State<SpotifyShell> {
       }
     });
 
+    final rawPlaylists = prefs.getString('muzix_custom_playlists_v1');
+    final loadedPlaylists = <Map<String, dynamic>>[];
+    if (rawPlaylists != null && rawPlaylists.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawPlaylists);
+        if (decoded is List) {
+          for (final entry in decoded) {
+            if (entry is! Map) continue;
+            final map = Map<String, dynamic>.from(entry);
+            final rawSongs = map['songs'];
+            final songs = <Map<String, dynamic>>[];
+            if (rawSongs is List) {
+              for (final rawSong in rawSongs) {
+                if (rawSong is Map) {
+                  songs.add(Map<String, dynamic>.from(rawSong));
+                }
+              }
+            }
+            final name = map['name']?.toString().trim() ?? '';
+            final id = map['id']?.toString() ?? '';
+            if (name.isNotEmpty && id.isNotEmpty) {
+              loadedPlaylists.add({'id': id, 'name': name, 'songs': songs});
+            }
+          }
+        }
+      } catch (_) {
+        await prefs.remove('muzix_custom_playlists_v1');
+      }
+    }
+
     final rawSaved = prefs.getStringList('saved_songs_v2') ?? [];
     final storedLikedIds = prefs.getStringList('liked_song_ids_v1');
     final loadedSaved = <Song>[];
@@ -276,6 +342,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     if (mounted) {
       setState(() {
         _savedSongs = loadedSaved;
+        _playlists = loadedPlaylists;
         if (_loadLastSessionOnStart) {
           _lastSessionSongs = loadedSession;
         }
@@ -287,6 +354,218 @@ class _SpotifyShellState extends State<SpotifyShell> {
       await _restorePlaybackSession(prefs);
     }
     await _loadHomeData();
+  }
+
+  Future<void> _persistPlaylists() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('muzix_custom_playlists_v1', jsonEncode(_playlists));
+  }
+
+  List<Song> _songsInPlaylist(Map<String, dynamic> playlist) {
+    final raw = playlist['songs'];
+    if (raw is! List) return [];
+    final songs = <Song>[];
+    for (final entry in raw) {
+      if (entry is Map) {
+        try {
+          songs.add(Song.fromSavedJson(Map<String, dynamic>.from(entry)));
+        } catch (_) {}
+      }
+    }
+    return songs;
+  }
+
+  Future<void> _createPlaylist({Song? addSong}) async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: _cardColor,
+        title: const Text('Create playlist'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 40,
+          decoration: const InputDecoration(hintText: 'Playlist name'),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('CANCEL'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('CREATE'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.trim().isEmpty || !mounted) return;
+    final playlist = <String, dynamic>{
+      'id': DateTime.now().microsecondsSinceEpoch.toString(),
+      'name': name.trim(),
+      'songs': <Map<String, dynamic>>[],
+    };
+    if (addSong != null) playlist['songs'] = [addSong.toJson()];
+    setState(() => _playlists.insert(0, playlist));
+    await _persistPlaylists();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(addSong == null ? 'Playlist created' : 'Playlist created and song added')),
+      );
+    }
+  }
+
+  Future<void> _addSongToPlaylist(Song song) async {
+    if (_playlists.isEmpty) {
+      await _createPlaylist(addSong: song);
+      return;
+    }
+    final selectedId = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: _cardColor,
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(title: Text('Add to playlist', style: TextStyle(fontWeight: FontWeight.bold))),
+            ..._playlists.map((playlist) => ListTile(
+              leading: const Icon(Icons.queue_music, color: MuzixColors.cobaltBlue),
+              title: Text(playlist['name'].toString()),
+              subtitle: Text('${_songsInPlaylist(playlist).length} songs'),
+              onTap: () => Navigator.pop(sheetContext, playlist['id'].toString()),
+            )),
+            ListTile(
+              leading: const Icon(Icons.add),
+              title: const Text('Create new playlist'),
+              onTap: () => Navigator.pop(sheetContext, '__create__'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || selectedId == null) return;
+    if (selectedId == '__create__') {
+      await _createPlaylist(addSong: song);
+      return;
+    }
+    final index = _playlists.indexWhere((p) => p['id'].toString() == selectedId);
+    if (index < 0) return;
+    final songs = _songsInPlaylist(_playlists[index]);
+    if (songs.any((existing) => existing.id == song.id)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Song is already in this playlist')));
+      return;
+    }
+    songs.add(song);
+    setState(() => _playlists[index]['songs'] = songs.map((e) => e.toJson()).toList());
+    await _persistPlaylists();
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Added to ${_playlists[index]['name']}')));
+  }
+
+  Future<void> _removeSongFromPlaylist(String playlistId, Song song) async {
+    final index = _playlists.indexWhere((p) => p['id'].toString() == playlistId);
+    if (index < 0) return;
+    final songs = _songsInPlaylist(_playlists[index])..removeWhere((s) => s.id == song.id);
+    setState(() => _playlists[index]['songs'] = songs.map((e) => e.toJson()).toList());
+    await _persistPlaylists();
+  }
+
+  Future<void> _deletePlaylist(String playlistId) async {
+    final index = _playlists.indexWhere((p) => p['id'].toString() == playlistId);
+    if (index < 0) return;
+    final name = _playlists[index]['name'].toString();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: _cardColor,
+        title: const Text('Delete playlist?'),
+        content: Text('Delete "$name"? The downloaded and liked songs themselves will not be deleted.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCEL')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('DELETE')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _playlists.removeWhere((p) => p['id'].toString() == playlistId));
+    await _persistPlaylists();
+  }
+
+  void _openPlaylist(Map<String, dynamic> playlist) {
+    final playlistId = playlist['id'].toString();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _bgColor,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, refreshSheet) {
+          final current = _playlists.firstWhere(
+            (p) => p['id'].toString() == playlistId,
+            orElse: () => playlist,
+          );
+          final songs = _songsInPlaylist(current);
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(context).size.height * 0.72,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.queue_music, color: MuzixColors.cobaltBlue, size: 30),
+                    title: Text(current['name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text('${songs.length} songs'),
+                    trailing: PopupMenuButton<String>(
+                      onSelected: (value) {
+                        if (value == 'delete') {
+                          Navigator.pop(sheetContext);
+                          _deletePlaylist(playlistId);
+                        }
+                      },
+                      itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('Delete playlist'))],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: songs.isEmpty
+                        ? const Center(child: Text('No songs yet. Add songs from Search or Home.'))
+                        : ListView.builder(
+                            itemCount: songs.length,
+                            itemBuilder: (_, index) => ListTile(
+                              leading: _albumImage(songs[index].imageUrl, 44),
+                              title: Text(songs[index].title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              subtitle: Text(songs[index].artist, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              trailing: IconButton(
+                                tooltip: 'Remove from playlist',
+                                icon: const Icon(Icons.remove_circle_outline),
+                                onPressed: () async {
+                                  await _removeSongFromPlaylist(playlistId, songs[index]);
+                                  refreshSheet(() {});
+                                },
+                              ),
+                              onTap: () => _playFromList(songs, index),
+                            ),
+                          ),
+                  ),
+                  if (songs.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: () => _playFromList(songs, 0),
+                          icon: const Icon(Icons.play_arrow),
+                          label: const Text('PLAY PLAYLIST'),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _saveSetting(String key, dynamic val) async {
@@ -493,11 +772,14 @@ class _SpotifyShellState extends State<SpotifyShell> {
       _hasSearched = true;
       _searchError = null;
     });
-    final results = await _musicService.searchSongs(query, limit: 25);
+    // Keep diagnostics local to this request so overlapping searches or home
+    // feed requests cannot overwrite the error state for the current query.
+    final searchService = MusicService();
+    final results = await searchService.searchSongs(query, limit: 25);
     if (!mounted || requestId != _searchRequestId) return;
     setState(() {
       _searchResults = results;
-      _searchError = _musicService.lastSearchError;
+      _searchError = searchService.lastSearchError;
       _searchLoading = false;
     });
   }
@@ -527,6 +809,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
       _queue = List.from(list);
       _currentIndex = index;
     });
+    _audioHandler.queue.add(_queue.map(_mediaItemForSong).toList());
+    _audioHandler.mediaItem.add(_mediaItemForSong(_queue[index]));
 
     try {
       _lastRecordedQueueIndex = index;
@@ -603,6 +887,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
         _queue = restoredQueue;
         _currentIndex = restoredIndex;
       }
+      _audioHandler.queue.add(restoredQueue.map(_mediaItemForSong).toList());
+      _audioHandler.mediaItem.add(_mediaItemForSong(restoredQueue[restoredIndex]));
       _lastRecordedQueueIndex = restoredIndex;
       await _player.setAudioSource(
         ConcatenatingAudioSource(
@@ -1018,7 +1304,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(_searchError == null ? Icons.search_off : Icons.wifi_off,
+                                  Icon(_searchError == null ? Icons.search_off : Icons.cloud_off,
                                       color: Colors.white54, size: 42),
                                   const SizedBox(height: 12),
                                   Text(_searchError ?? 'No songs found. Try another search.',
@@ -1174,6 +1460,56 @@ class _SpotifyShellState extends State<SpotifyShell> {
               ],
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Row(
+              children: [
+                const Expanded(child: Text('Your Playlists', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold))),
+                TextButton.icon(
+                  onPressed: () => _createPlaylist(),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Create'),
+                ),
+              ],
+            ),
+          ),
+          if (_playlists.isNotEmpty)
+            SizedBox(
+              height: 94,
+              child: ListView.separated(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                scrollDirection: Axis.horizontal,
+                itemCount: _playlists.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (_, index) {
+                  final playlist = _playlists[index];
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => _openPlaylist(playlist),
+                    child: Container(
+                      width: 150,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(color: _cardColor, borderRadius: BorderRadius.circular(10)),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.queue_music, color: MuzixColors.cobaltBlue),
+                          const SizedBox(height: 5),
+                          Text(playlist['name'].toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                          Text('${_songsInPlaylist(playlist).length} songs', style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            )
+          else
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text('Create a playlist to organise your music.', style: TextStyle(color: Colors.white54, fontSize: 12)),
+            ),
           Expanded(
             child: displayedList.isEmpty
                 ? const Center(
@@ -1525,6 +1861,16 @@ class _SpotifyShellState extends State<SpotifyShell> {
             ),
             onPressed: () => _toggleLike(song),
           ),
+          PopupMenuButton<String>(
+            tooltip: 'More options',
+            icon: const Icon(Icons.more_vert, color: Colors.white60, size: 21),
+            onSelected: (value) {
+              if (value == 'playlist') _addSongToPlaylist(song);
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'playlist', child: Row(children: [Icon(Icons.playlist_add), SizedBox(width: 10), Text('Add to playlist')])),
+            ],
+          ),
         ],
       ),
       onTap: () => _playFromList(list, index),
@@ -1535,7 +1881,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
   Widget _buildFloatingMiniPlayer() {
     final song = _currentSong!;
     final progress = _duration.inMilliseconds > 0
-        ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
+        ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0).toDouble()
         : 0.0;
     final downloaded = _getLocalPath(song.id) != null || song.isDownloaded;
 
@@ -1785,7 +2131,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                     if (!_coverVerticalVolume) return;
                                     _currentVolume = (_currentVolume -
                                             details.delta.dy * 0.005)
-                                        .clamp(0.0, 1.0);
+                                        .clamp(0.0, 1.0).toDouble();
                                     await _player.setVolume(_currentVolume);
                                   },
                                   child: Column(

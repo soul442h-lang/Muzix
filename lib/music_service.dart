@@ -1,5 +1,8 @@
 import 'dart:convert';
+
 import 'package:http/http.dart' as http;
+
+import 'official_search_ranker.dart';
 
 class Song {
   final String id;
@@ -29,9 +32,8 @@ class Song {
   bool get isDownloaded => localPath != null && localPath!.isNotEmpty;
 
   String getStreamForQuality(String quality) {
-    if (qualityUrls.containsKey(quality) && qualityUrls[quality]!.isNotEmpty) {
-      return qualityUrls[quality]!;
-    }
+    final selected = qualityUrls[quality];
+    if (selected != null && selected.isNotEmpty) return selected;
     return streamUrl;
   }
 
@@ -49,84 +51,179 @@ class Song {
       };
 
   factory Song.fromSavedJson(Map<String, dynamic> json) => Song(
-        id: json['id'] ?? '',
-        title: json['title'] ?? 'Unknown Title',
-        artist: json['artist'] ?? 'Unknown Artist',
-        album: json['album'] ?? '',
-        imageUrl: json['imageUrl'] ?? '',
-        streamUrl: json['streamUrl'] ?? '',
-        qualityUrls: Map<String, String>.from(json['qualityUrls'] ?? {}),
-        durationSec: json['durationSec'] ?? 0,
-        playCount: json['playCount'] ?? 0,
-        localPath: json['localPath'],
+        id: json['id']?.toString() ?? '',
+        title: json['title']?.toString() ?? 'Unknown Title',
+        artist: json['artist']?.toString() ?? 'Unknown Artist',
+        album: json['album']?.toString() ?? '',
+        imageUrl: json['imageUrl']?.toString() ?? '',
+        streamUrl: json['streamUrl']?.toString() ?? '',
+        qualityUrls: _stringMap(json['qualityUrls']),
+        durationSec: _toInt(json['durationSec']),
+        playCount: _toInt(json['playCount']),
+        localPath: json['localPath']?.toString(),
       );
 
   factory Song.fromApiJson(Map<String, dynamic> json) {
-    String img = '';
-    if (json['image'] is List && (json['image'] as List).isNotEmpty) {
-      img = json['image'].last['url'] ?? json['image'].last['link'] ?? '';
-    }
+    final imageUrl = _readImageUrl(
+      json['image'] ?? json['images'] ?? json['thumbnail'],
+    );
 
-    String audio = '';
-    final Map<String, String> qMap = {};
-    if (json['downloadUrl'] is List && (json['downloadUrl'] as List).isNotEmpty) {
-      final urls = json['downloadUrl'] as List;
-      for (final u in urls) {
-        final q = u['quality']?.toString() ?? '';
-        final link = u['url']?.toString() ?? u['link']?.toString() ?? '';
-        if (q.isNotEmpty && link.isNotEmpty) {
-          qMap[q] = link;
+    final qualityUrls = <String, String>{};
+    final rawDownloads = json['downloadUrl'] ??
+        json['download_url'] ??
+        json['downloadUrls'] ??
+        json['audio'];
+
+    if (rawDownloads is List) {
+      for (final entry in rawDownloads) {
+        if (entry is! Map) continue;
+        final quality = entry['quality']?.toString().trim() ?? '';
+        final url = (entry['url'] ?? entry['link'] ?? entry['downloadUrl'])
+                ?.toString()
+                .trim() ??
+            '';
+        if (url.isNotEmpty) {
+          final normalizedQuality = quality.isEmpty
+              ? 'unknown'
+              : (RegExp(r'^\d+$').hasMatch(quality)
+                  ? '${quality}kbps'
+                  : quality);
+          qualityUrls[normalizedQuality] = url;
         }
       }
-      audio = qMap['320kbps'] ?? qMap['160kbps'] ?? qMap.values.last;
+    } else if (rawDownloads is Map) {
+      rawDownloads.forEach((key, value) {
+        if (value is String && value.trim().isNotEmpty) {
+          final quality = key.toString();
+          qualityUrls[quality] = value.trim();
+        } else if (value is Map) {
+          final url = (value['url'] ?? value['link'])?.toString().trim() ?? '';
+          if (url.isNotEmpty) qualityUrls[key.toString()] = url;
+        }
+      });
+    } else if (rawDownloads is String && rawDownloads.trim().isNotEmpty) {
+      qualityUrls['default'] = rawDownloads.trim();
     }
 
-    String artistName = 'Unknown Artist';
-    if (json['artists'] is Map && json['artists']['primary'] is List) {
-      final primary = json['artists']['primary'] as List;
-      if (primary.isNotEmpty) {
-        artistName = primary.map((a) => a['name']).join(', ');
-      }
-    } else if (json['primaryArtists'] != null) {
-      artistName = json['primaryArtists'].toString();
+    final directStream = (json['streamUrl'] ??
+                json['stream_url'] ??
+                json['mediaUrl'] ??
+                json['media_url'])
+            ?.toString()
+            .trim() ??
+        '';
+    final streamUrl = directStream.isNotEmpty
+        ? directStream
+        : _bestQualityUrl(qualityUrls);
+
+    final rawArtists = json['artists'];
+    var artistName = '';
+    if (rawArtists is Map && rawArtists['primary'] is List) {
+      final primary = rawArtists['primary'] as List;
+      artistName = primary
+          .whereType<Map>()
+          .map((artist) => artist['name']?.toString() ?? '')
+          .where((name) => name.isNotEmpty)
+          .join(', ');
+    }
+    if (artistName.isEmpty) {
+      artistName = (json['primaryArtists'] ??
+                  json['artist'] ??
+                  json['subtitle'] ??
+                  'Unknown Artist')
+              .toString()
+          .trim();
     }
 
-    String albumName = '';
-    if (json['album'] is Map) {
-      albumName = json['album']['name']?.toString() ?? '';
-    }
-
-    final dur = int.tryParse(json['duration']?.toString() ?? '0') ?? 0;
-    final plays = int.tryParse(json['playCount']?.toString() ?? '0') ?? 0;
+    final rawAlbum = json['album'];
+    final albumName = rawAlbum is Map
+        ? (rawAlbum['name'] ?? rawAlbum['title'] ?? '').toString()
+        : (rawAlbum?.toString() ?? '');
 
     return Song(
-      id: json['id']?.toString() ?? '',
-      title: _cleanHtml(json['name']?.toString() ?? 'Unknown Title'),
+      id: (json['id'] ?? json['songId'] ?? '').toString(),
+      title: _cleanHtml(
+        (json['name'] ?? json['title'] ?? 'Unknown Title').toString(),
+      ),
       artist: _cleanHtml(artistName),
       album: _cleanHtml(albumName),
-      imageUrl: img,
-      streamUrl: audio,
-      qualityUrls: qMap,
-      durationSec: dur,
-      playCount: plays,
+      imageUrl: imageUrl,
+      streamUrl: streamUrl,
+      qualityUrls: qualityUrls,
+      durationSec: _toInt(json['duration']),
+      playCount: _toInt(json['playCount'] ?? json['play_count']),
     );
+  }
+
+  static String _readImageUrl(dynamic rawImage) {
+    if (rawImage is String) return rawImage.trim();
+    if (rawImage is Map) {
+      return (rawImage['url'] ?? rawImage['link'] ?? rawImage['src'])
+              ?.toString()
+              .trim() ??
+          '';
+    }
+    if (rawImage is List) {
+      for (final image in rawImage.reversed) {
+        if (image is String && image.trim().isNotEmpty) return image.trim();
+        if (image is Map) {
+          final url = (image['url'] ?? image['link'] ?? image['src'])
+                  ?.toString()
+                  .trim() ??
+              '';
+          if (url.isNotEmpty) return url;
+        }
+      }
+    }
+    return '';
+  }
+
+  static String _bestQualityUrl(Map<String, String> urls) {
+    if (urls.isEmpty) return '';
+    for (final quality in ['320kbps', '320', '160kbps', '160', '96kbps', '96']) {
+      final url = urls[quality];
+      if (url != null && url.isNotEmpty) return url;
+    }
+    return urls.values.last;
+  }
+
+  static Map<String, String> _stringMap(dynamic value) {
+    if (value is! Map) return const {};
+    return value.map((key, val) => MapEntry(key.toString(), val.toString()));
+  }
+
+  static int _toInt(dynamic value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString().replaceAll(',', '') ?? '') ?? 0;
   }
 
   static String _cleanHtml(String text) {
     return text
         .replaceAll('&quot;', '"')
         .replaceAll('&amp;', '&')
-        .replaceAll('&#039;', "'");
+        .replaceAll('&#039;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>');
   }
 }
 
 class MusicService {
   String? lastSearchError;
   bool lastSearchHadSuccessfulResponse = false;
+  String? lastSearchProvider;
+  String? lastSearchDiagnostic;
 
-  static const List<String> _baseUrls = [
-    'https://saavn.dev/api',
-    'https://jiosaavn-api-privatecvc2.vercel.app',
+  // These are public community API deployments, not official JioSaavn endpoints.
+  // Keep several independent hosts so one unavailable deployment does not blank
+  // search for the whole app. The response parser accepts the documented envelope
+  // used by the newer endpoint and the older saavn.dev-compatible envelope.
+  static const List<String> _searchEndpoints = [
+    'https://jio.shnwaz.dev/api/search/songs',
+    'https://saavn.dev/api/search/songs',
+    'https://saavn.bycomsolutions.com/api/search/songs',
+    'https://jiosaavn-api-privatecvc2.vercel.app/search/songs',
   ];
 
   static const List<String> _nonMusicKeywords = [
@@ -169,96 +266,176 @@ class MusicService {
     final cleanQuery = query.trim();
     lastSearchError = null;
     lastSearchHadSuccessfulResponse = false;
+    lastSearchProvider = null;
+    lastSearchDiagnostic = null;
     if (cleanQuery.isEmpty) return [];
 
-    Object? lastError;
-    for (final baseUrl in _baseUrls) {
+    var sawEmptySuccessfulResponse = false;
+    var sawUnplayableResults = false;
+    String? lastFailure;
+
+    for (final endpoint in _searchEndpoints) {
       try {
-        final uri = Uri.parse(
-          '$baseUrl/search/songs?query=${Uri.encodeComponent(cleanQuery)}&limit=35',
+        final baseUri = Uri.parse(endpoint);
+        final uri = baseUri.replace(
+          queryParameters: {
+            'query': cleanQuery,
+            'page': '0',
+            'limit': '35',
+          },
         );
-        final response = await http.get(uri).timeout(const Duration(seconds: 12));
+        final response = await http.get(
+          uri,
+          headers: const {
+            'Accept': 'application/json',
+            'User-Agent': 'Muzix/2.0 (Android; Flutter)',
+          },
+        ).timeout(const Duration(seconds: 7));
+
         if (response.statusCode != 200) {
-          lastError = 'Music server returned HTTP ${response.statusCode}.';
+          lastFailure = 'HTTP ${response.statusCode}';
           continue;
         }
 
         final decoded = jsonDecode(response.body);
-        if (decoded is! Map<String, dynamic>) {
-          lastError = 'The music server returned an unexpected response.';
+        if (decoded is! Map) {
+          lastFailure = 'Unexpected response format';
           continue;
         }
-        lastSearchHadSuccessfulResponse = true;
-        final data = decoded['data'];
-        final results = data is Map ? data['results'] : null;
-        if (results is! List || results.isEmpty) return [];
 
-        final parsed = results
-            .whereType<Map>()
-            .map((item) => Song.fromApiJson(Map<String, dynamic>.from(item)))
-            .where((song) => song.id.isNotEmpty && song.streamUrl.isNotEmpty)
-            .toList();
-        return _filterAndRankOriginalSongs(parsed, cleanQuery, limit);
+        final results = _extractResults(Map<String, dynamic>.from(decoded));
+        if (results == null) {
+          lastFailure = 'The provider returned an unsupported response.';
+          continue;
+        }
+
+        lastSearchHadSuccessfulResponse = true;
+        if (results.isEmpty) {
+          sawEmptySuccessfulResponse = true;
+          continue;
+        }
+
+        final parsed = <Song>[];
+        for (final item in results) {
+          if (item is! Map) continue;
+          try {
+            final song = Song.fromApiJson(Map<String, dynamic>.from(item));
+            if (song.id.isNotEmpty && song.streamUrl.isNotEmpty) {
+              parsed.add(song);
+            }
+          } catch (_) {
+            // Ignore a malformed individual result, not the whole search.
+          }
+        }
+
+        if (parsed.isEmpty) {
+          sawUnplayableResults = true;
+          lastFailure = 'Search results did not include playable audio links.';
+          continue;
+        }
+
+        final ranked = _filterAndRankOriginalSongs(parsed, cleanQuery, limit);
+        if (ranked.isNotEmpty) {
+          lastSearchProvider = baseUri.host;
+          return ranked;
+        }
+        sawEmptySuccessfulResponse = true;
       } catch (error) {
-        lastError = error;
+        lastFailure = error.toString();
       }
     }
 
-    if (!lastSearchHadSuccessfulResponse) {
-      lastSearchError = lastError is http.ClientException
-          ? 'Could not connect to the music service. Check your internet connection.'
-          : 'Unable to reach the music service. Please try again.';
+    if (sawUnplayableResults) {
+      lastSearchError =
+          'The music provider returned songs without playable links. Please try again later.';
+    } else if (sawEmptySuccessfulResponse) {
+      lastSearchError =
+          'The music providers responded but returned no songs. This may be a temporary catalogue problem.';
+    } else {
+      lastSearchError =
+          'Could not reach a music provider. Your internet may still be working; please retry in a moment.';
     }
+
+    // Keep technical detail available for debugging without exposing it in UI.
+    lastSearchDiagnostic = lastFailure;
     return [];
   }
 
+  List<dynamic>? _extractResults(Map<String, dynamic> response) {
+    final data = response['data'];
+    if (data is Map) {
+      final results = data['results'] ?? data['songs'] ?? data['items'];
+      if (results is List) return results;
+      final nestedData = data['data'];
+      if (nestedData is List) return nestedData;
+      if (nestedData is Map && nestedData['results'] is List) {
+        return nestedData['results'] as List;
+      }
+    }
+    if (data is List) return data;
+    final rootResults = response['results'] ?? response['songs'];
+    if (rootResults is List) return rootResults;
+    return null;
+  }
+
   List<Song> _filterAndRankOriginalSongs(
-      List<Song> songs, String query, int limit) {
+    List<Song> songs,
+    String query,
+    int limit,
+  ) {
     final qLower = query.toLowerCase();
     final userWantsDerivative =
-        _derivativeKeywords.any((kw) => qLower.contains(kw));
+        _derivativeKeywords.any((keyword) => qLower.contains(keyword));
 
     final musicOnly = songs.where((song) {
-      final combined =
-          '${song.title} ${song.album}${song.artist}'.toLowerCase();
-      if (_nonMusicKeywords.any((kw) => combined.contains(kw))) {
+      final combined = '${song.title} ${song.album} ${song.artist}'.toLowerCase();
+      if (_nonMusicKeywords.any((keyword) => combined.contains(keyword))) {
         return false;
       }
-      if (song.durationSec > 720) {
-        return false;
-      }
+      if (song.durationSec > 720) return false;
       return true;
     }).toList();
 
-    int scoreSong(Song s) {
-      int score = 0;
-      final tLower = s.title.toLowerCase().trim();
-      final baseTitle = tLower.split('(').first.split('-').first.trim();
+    int scoreSong(Song song) {
+      final title = song.title.toLowerCase().trim();
+      final baseTitle = title.split('(').first.split('-').first.trim();
+      var score = 0;
 
-      if (tLower == qLower || baseTitle == qLower) {
+      if (title == qLower || baseTitle == qLower) {
         score += 1000;
       } else if (baseTitle.startsWith(qLower)) {
         score += 600;
-      } else if (tLower.contains(qLower)) {
+      } else if (title.contains(qLower)) {
         score += 350;
       }
 
-      if (tLower.contains('from "') || tLower.contains('original')) {
-        score += 150;
+      if (title.contains('official audio') || title.contains('official video')) {
+        score += 45;
       }
-
       if (!userWantsDerivative) {
-        final combined = '${s.title}${s.album}'.toLowerCase();
-        if (_derivativeKeywords.any((kw) => combined.contains(kw))) {
+        final combined = '${song.title} ${song.album}'.toLowerCase();
+        if (_derivativeKeywords.any((keyword) => combined.contains(keyword))) {
           score -= 700;
         }
       }
-
-      score += (s.playCount ~/ 100000).clamp(0, 250);
+      score += (song.playCount ~/ 100000).clamp(0, 250).toInt();
       return score;
     }
 
     musicOnly.sort((a, b) => scoreSong(b).compareTo(scoreSong(a)));
-    return musicOnly.take(limit).toList();
+    final officialRanked = rankOfficialTracksFirst<Song>(
+      musicOnly,
+      query: query,
+      extract: (song) => SearchTrackCandidate(
+        id: song.id,
+        title: song.title,
+        artist: song.artist,
+        channelOrLabel: song.album,
+        duration: song.durationSec > 0
+            ? Duration(seconds: song.durationSec)
+            : null,
+      ),
+    );
+    return officialRanked.take(limit).toList();
   }
 }
