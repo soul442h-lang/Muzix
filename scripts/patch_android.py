@@ -119,16 +119,31 @@ def patch_manifest() -> None:
         )
         xml = xml.replace("</application>", service + "    </application>", 1)
     else:
-        service_start = xml.find('<service')
-        service_name = xml.find('android:name="com.ryanheise.audioservice.AudioService"')
-        if service_name >= 0:
-            service_start = xml.rfind('<service', 0, service_name)
-            service_end = xml.find('>', service_name)
-            service_tag = xml[service_start : service_end + 1]
-            if 'android:foregroundServiceType=' not in service_tag:
-                xml = xml[:service_end] + ' android:foregroundServiceType="mediaPlayback"' + xml[service_end:]
-            if 'android:exported=' not in service_tag:
-                xml = xml[:service_end] + ' android:exported="true"' + xml[service_end:]
+        # Patch the existing service opening tag in one pass. Recomputing the
+        # tag avoids stale string offsets when multiple attributes are missing.
+        service_pattern = re.compile(
+            r'(<service\b(?=[^>]*android:name="com\.ryanheise\.audioservice\.AudioService")[^>]*>)(.*?)(</service>)',
+            re.DOTALL,
+        )
+
+        def patch_service(match):
+            opening = match.group(1)
+            body = match.group(2)
+            if 'android:foregroundServiceType=' not in opening:
+                opening = opening[:-1] + ' android:foregroundServiceType="mediaPlayback">'
+            if 'android:exported=' not in opening:
+                opening = opening[:-1] + ' android:exported="true">'
+            if 'android.media.browse.MediaBrowserService' not in body:
+                body += (
+                    '\n            <intent-filter>\n'
+                    '                <action android:name="android.media.browse.MediaBrowserService" />\n'
+                    '            </intent-filter>\n'
+                )
+            return opening + body + match.group(3)
+
+        xml, patched_count = service_pattern.subn(patch_service, xml, count=1)
+        if patched_count == 0:
+            raise ValueError("Could not patch the existing AudioService manifest entry.")
 
     if 'android:name="com.ryanheise.audioservice.MediaButtonReceiver"' not in xml:
         receiver = (
