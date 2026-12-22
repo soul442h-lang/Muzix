@@ -38,8 +38,9 @@ jobs:
           sed -i 's/android:label="[^"]*"/android:label="Muzix"/' android/app/src/main/AndroidManifest.xml
           flutter pub get
           dart run flutter_launcher_icons
-          dart format lib
+          dart format lib test
           flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
 
       - name: Configure Release Keystore Signing
         env:
