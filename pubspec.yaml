@@ -1,7 +1,7 @@
 name: muzix
 description: Muzix - Extensive Spotify-style music app with icon-matched theme, synced lyrics, crossfade, visualizer, wrapped stats, and offline downloads.
 publish_to: 'none'
-version: 2.0.0+4
+version: 2.0.0+5
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -32,4 +32,6 @@ flutter_launcher_icons:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/icon.png
   
