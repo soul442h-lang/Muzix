@@ -33,6 +33,8 @@ Future<void> main() async {
       androidNotificationOngoing: false,
       androidStopForegroundOnPause: false,
       androidShowNotificationBadge: true,
+      // Use the existing app launcher icon; no custom status-bar icon exists yet.
+      androidNotificationIcon: 'mipmap/ic_launcher',
     );
     await MuzixDiagnostics.record('APP: JustAudioBackground.init completed');
   } catch (error) {
