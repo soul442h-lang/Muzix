@@ -9,9 +9,11 @@ import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:share_plus/share_plus.dart';
 import 'lyrics_service.dart';
 import 'music_service.dart';
 import 'muzix_audio_handler.dart';
+import 'muzix_diagnostics.dart';
 import 'muzix_theme_and_loader.dart';
 
 final AudioPlayer _sharedPlayer = AudioPlayer();
@@ -19,6 +21,7 @@ late final MuzixAudioHandler _audioHandler;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await MuzixDiagnostics.record('APP: Flutter binding initialized');
 
   // Use one AudioService handler and the same AudioPlayer instance as the UI.
   // Do not initialise JustAudioBackground as a second media service.
@@ -33,6 +36,7 @@ Future<void> main() async {
     ),
   );
 
+  await MuzixDiagnostics.record('APP: AudioService.init completed');
   runApp(const MuzixApp());
 }
 
@@ -1733,6 +1737,28 @@ class _SpotifyShellState extends State<SpotifyShell> {
             onChanged: (v) {
               setState(() => _miniShowNext = v);
               _saveSetting('miniShowNext', v);
+            },
+          ),
+          _sectionHeader('Playback Diagnostics'),
+          ListTile(
+            leading: const Icon(Icons.bug_report_outlined, color: MuzixColors.warmAmber),
+            title: const Text('Share Muzix Diagnostics'),
+            subtitle: const Text('Export playback and media-service events for troubleshooting'),
+            onTap: () async {
+              try {
+                await MuzixDiagnostics.record('USER: Diagnostics export requested');
+                final file = await MuzixDiagnostics.exportFile();
+                await Share.shareXFiles(
+                  [XFile(file.path)],
+                  text: 'Muzix playback diagnostics. This file contains technical app events only.',
+                );
+              } catch (error) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not export diagnostics: $error')),
+                  );
+                }
+              }
             },
           ),
           _sectionHeader('Backup & Restore'),
