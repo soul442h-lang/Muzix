@@ -163,7 +163,8 @@ class MuzixAudioHandler extends BaseAudioHandler with SeekHandler {
       return;
     }
 
-    await super.onTaskRemoved();
+    _diag('Task removed while not playing; stopping idle audio service.');
+    await stop();
   }
 
   void _diag(String message, {Object? error, StackTrace? stackTrace}) {
