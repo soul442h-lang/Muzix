@@ -2,33 +2,109 @@ import re
 from pathlib import Path
 
 
+def _matching_brace(text: str, open_index: int) -> int:
+    """Return the matching closing brace, ignoring braces inside strings/comments."""
+    depth = 0
+    quote = None
+    escaped = False
+    line_comment = False
+    block_comment = False
+    index = open_index
+
+    while index < len(text):
+        char = text[index]
+        next_char = text[index + 1] if index + 1 < len(text) else ""
+
+        if line_comment:
+            if char == "\n":
+                line_comment = False
+            index += 1
+            continue
+        if block_comment:
+            if char == "*" and next_char == "/":
+                block_comment = False
+                index += 2
+            else:
+                index += 1
+            continue
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            index += 1
+            continue
+
+        if char == "/" and next_char == "/":
+            line_comment = True
+            index += 2
+            continue
+        if char == "/" and next_char == "*":
+            block_comment = True
+            index += 2
+            continue
+        if char in ("'", '"'):
+            quote = char
+            index += 1
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+
+    raise ValueError("Unclosed Gradle block while patching Android build files.")
+
+
+def _find_block(text: str, name: str):
+    match = re.search(rf"\b{re.escape(name)}\s*\{{", text)
+    if not match:
+        return None
+    open_index = text.find("{", match.start())
+    return open_index, _matching_brace(text, open_index)
+
+
+def _insert_inside_block(text: str, name: str, content: str) -> str:
+    block = _find_block(text, name)
+    if block is None:
+        raise ValueError(f"Could not find the Gradle {name} block.")
+    open_index, _ = block
+    return text[: open_index + 1] + "\n" + content + text[open_index + 1 :]
+
+
 def patch_manifest() -> None:
     manifest_path = Path("android/app/src/main/AndroidManifest.xml")
     if not manifest_path.exists():
-        print("ERROR: AndroidManifest.xml not found!")
-        return
+        raise FileNotFoundError("AndroidManifest.xml was not generated.")
 
     xml = manifest_path.read_text(encoding="utf-8")
+    permissions = [
+        "android.permission.INTERNET",
+        "android.permission.WAKE_LOCK",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.POST_NOTIFICATIONS",
+    ]
 
-    perms = (
-        '    <uses-permission android:name="android.permission.INTERNET"/>\n'
-        '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n'
-        '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
-        '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>\n'
-        '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n'
-        '    <application'
-    )
-    if "FOREGROUND_SERVICE_MEDIA_PLAYBACK" not in xml:
-        xml = xml.replace("<application", perms, 1)
+    # Add each permission independently, including when an older manifest is partial.
+    for permission in permissions:
+        marker = f'android:name="{permission}"'
+        if marker not in xml:
+            declaration = f'    <uses-permission {marker} />\n'
+            if "<application" not in xml:
+                raise ValueError("AndroidManifest.xml has no application element.")
+            xml = xml.replace("<application", declaration + "    <application", 1)
 
     if 'android:name=".MainActivity"' in xml:
         xml = xml.replace(
             'android:name=".MainActivity"',
             'android:name="com.ryanheise.audioservice.AudioServiceActivity"',
+            1,
         )
-        print("Patched MainActivity -> AudioServiceActivity")
-    else:
-        print("Note: .MainActivity not found (may already be patched)")
 
     if 'android:name="com.ryanheise.audioservice.AudioService"' not in xml:
         service = (
@@ -42,7 +118,17 @@ def patch_manifest() -> None:
             '        </service>\n'
         )
         xml = xml.replace("</application>", service + "    </application>", 1)
-        print("Added AudioService")
+    else:
+        service_start = xml.find('<service')
+        service_name = xml.find('android:name="com.ryanheise.audioservice.AudioService"')
+        if service_name >= 0:
+            service_start = xml.rfind('<service', 0, service_name)
+            service_end = xml.find('>', service_name)
+            service_tag = xml[service_start : service_end + 1]
+            if 'android:foregroundServiceType=' not in service_tag:
+                xml = xml[:service_end] + ' android:foregroundServiceType="mediaPlayback"' + xml[service_end:]
+            if 'android:exported=' not in service_tag:
+                xml = xml[:service_end] + ' android:exported="true"' + xml[service_end:]
 
     if 'android:name="com.ryanheise.audioservice.MediaButtonReceiver"' not in xml:
         receiver = (
@@ -55,7 +141,6 @@ def patch_manifest() -> None:
             '        </receiver>\n'
         )
         xml = xml.replace("</application>", receiver + "    </application>", 1)
-        print("Added MediaButtonReceiver")
 
     manifest_path.write_text(xml, encoding="utf-8")
 
@@ -66,88 +151,140 @@ def patch_gradle() -> None:
 
     if gradle_kts.exists():
         text = gradle_kts.read_text(encoding="utf-8")
+        imports = "import java.io.FileInputStream\nimport java.util.Properties\n"
+        if "import java.io.FileInputStream" not in text:
+            text = imports + "\n" + text
 
-        if "keystoreProperties" not in text:
+        if "val keystorePropertiesFile" not in text:
             loader = (
-                "import java.io.FileInputStream\n"
-                "import java.util.Properties\n\n"
                 'val keystorePropertiesFile = rootProject.file("key.properties")\n'
                 "val keystoreProperties = Properties()\n"
                 "if (keystorePropertiesFile.exists()) {\n"
                 "    keystoreProperties.load(FileInputStream(keystorePropertiesFile))\n"
-                "}\n\n"
+                "}\n"
             )
-            text = loader + text
+            plugins_block = _find_block(text, "plugins")
+            if plugins_block is not None:
+                _, plugins_end = plugins_block
+                text = text[: plugins_end + 1] + "\n\n" + loader + text[plugins_end + 1 :]
+            else:
+                android_match = re.search(r"\bandroid\s*\{", text)
+                insert_at = android_match.start() if android_match is not None else len(text)
+                text = text[:insert_at] + loader + "\n" + text[insert_at:]
 
-        release_config_kts = (
-            'signingConfigs {\n'
-            '        create("release") {\n'
-            '            keyAlias = keystoreProperties.getProperty("keyAlias") ?: "muzix"\n'
-            '            keyPassword = keystoreProperties.getProperty("keyPassword") ?: ""\n'
-            '            val storeFilePath = keystoreProperties.getProperty("storeFile")\n'
-            '            if (!storeFilePath.isNullOrBlank()) {\n'
-            '                storeFile = file(storeFilePath)\n'
-            '            }\n'
-            '            storePassword = keystoreProperties.getProperty("storePassword") ?: ""\n'
-            '        }'
+        release_config = (
+            'create("release") {\n'
+            '    keyAlias = keystoreProperties.getProperty("keyAlias") ?: "muzix"\n'
+            '    keyPassword = keystoreProperties.getProperty("keyPassword") ?: ""\n'
+            '    val storeFilePath = keystoreProperties.getProperty("storeFile")\n'
+            '    if (!storeFilePath.isNullOrBlank()) {\n'
+            '        storeFile = file(storeFilePath)\n'
+            '    }\n'
+            '    storePassword = keystoreProperties.getProperty("storePassword") ?: ""\n'
+            '}\n'
         )
-
         if 'create("release")' not in text:
-            if re.search(r"signingConfigs\s*\{", text):
-                text = re.sub(r"signingConfigs\s*\{", release_config_kts, text, count=1)
-            elif re.search(r"\nandroid\s*\{", text):
-                text = re.sub(
-                    r"\nandroid\s*\{",
-                    "\nandroid {\n    " + release_config_kts.replace("\n", "\n    ") + "\n    }",
+            if _find_block(text, "signingConfigs") is not None:
+                text = _insert_inside_block(text, "signingConfigs", "    " + release_config.replace("\n", "\n    "))
+            else:
+                text = _insert_inside_block(
                     text,
-                    count=1,
+                    "android",
+                    "    signingConfigs {\n        " + release_config.replace("\n", "\n        ") + "    }\n",
                 )
 
-        if "signingConfigs.getByName(\"release\")" not in text:
-            text = re.sub(
-                r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
-                'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
-                text,
-            )
+        release_signing = (
+            'signingConfig = if (keystorePropertiesFile.exists()) '
+            'signingConfigs.getByName("release") else signingConfigs.getByName("debug")'
+        )
+        if 'signingConfigs.getByName("release")' not in text:
+            debug_signing = 'signingConfig = signingConfigs.getByName("debug")'
+            if debug_signing in text:
+                text = text.replace(debug_signing, release_signing, 1)
+            else:
+                build_types = _find_block(text, "buildTypes")
+                if build_types is None:
+                    raise ValueError("Could not find buildTypes block in build.gradle.kts.")
+                release_block = _find_block(text[build_types[0] : build_types[1] + 1], "release")
+                if release_block is None:
+                    raise ValueError("Could not find release build type in build.gradle.kts.")
+                release_open = build_types[0] + release_block[0]
+                text = text[: release_open + 1] + "\n            " + release_signing + text[release_open + 1 :]
 
         gradle_kts.write_text(text, encoding="utf-8")
 
     elif gradle_gro.exists():
         text = gradle_gro.read_text(encoding="utf-8")
-        if "key.properties" not in text:
+        imports = "import java.io.FileInputStream\nimport java.util.Properties\n"
+        if "import java.io.FileInputStream" not in text:
+            text = imports + "\n" + text
+
+        if "keystorePropertiesFile" not in text:
             loader = (
                 'def keystorePropertiesFile = rootProject.file("key.properties")\n'
                 "def keystoreProperties = new Properties()\n"
                 "if (keystorePropertiesFile.exists()) {\n"
                 "    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))\n"
-                "}\n\n"
+                "}\n"
             )
-            text = loader + text
-            if re.search(r"signingConfigs\s*\{", text) and "release {" not in text:
-                text = re.sub(
-                    r"signingConfigs\s*\{",
-                    "signingConfigs {\n"
-                    "        release {\n"
-                    "            keyAlias keystoreProperties.getProperty('keyAlias')\n"
-                    "            keyPassword keystoreProperties.getProperty('keyPassword')\n"
-                    "            if (keystorePropertiesFile.getProperty('storeFile') != null) {\n"
-                    "                storeFile file(keystoreProperties.getProperty('storeFile'))\n"
-                    "            }\n"
-                    "            storePassword keystoreProperties.getProperty('storePassword')\n"
-                    "        }",
+            plugins_block = _find_block(text, "plugins")
+            if plugins_block is not None:
+                _, plugins_end = plugins_block
+                text = text[: plugins_end + 1] + "\n\n" + loader + text[plugins_end + 1 :]
+            else:
+                android_match = re.search(r"\bandroid\s*\{", text)
+                insert_at = android_match.start() if android_match is not None else len(text)
+                text = text[:insert_at] + loader + "\n" + text[insert_at:]
+
+        release_config = (
+            "release {\n"
+            "    keyAlias keystoreProperties.getProperty('keyAlias') ?: 'muzix'\n"
+            "    keyPassword keystoreProperties.getProperty('keyPassword') ?: ''\n"
+            "    def storeFilePath = keystoreProperties.getProperty('storeFile')\n"
+            "    if (storeFilePath != null && !storeFilePath.isEmpty()) {\n"
+            "        storeFile file(storeFilePath)\n"
+            "    }\n"
+            "    storePassword keystoreProperties.getProperty('storePassword') ?: ''\n"
+            "}\n"
+        )
+        signing_block = _find_block(text, "signingConfigs")
+        has_release_signing = False
+        if signing_block is not None:
+            signing_body = text[signing_block[0] + 1 : signing_block[1]]
+            has_release_signing = re.search(r"\brelease\s*\{", signing_body) is not None
+        if not has_release_signing:
+            if signing_block is not None:
+                text = _insert_inside_block(text, "signingConfigs", "    " + release_config.replace("\n", "\n    "))
+            else:
+                text = _insert_inside_block(
                     text,
-                    count=1,
+                    "android",
+                    "    signingConfigs {\n        " + release_config.replace("\n", "\n        ") + "    }\n",
                 )
-            text = text.replace(
-                "buildTypes {\n        release {",
-                "buildTypes {\n        release {\n            signingConfig signingConfigs.release",
-                1,
-            )
-            gradle_gro.write_text(text, encoding="utf-8")
+
+        release_signing = (
+            "signingConfig keystorePropertiesFile.exists() ? "
+            "signingConfigs.release : signingConfigs.debug"
+        )
+        if "keystorePropertiesFile.exists() ? signingConfigs.release" not in text:
+            debug_signing = "signingConfig signingConfigs.debug"
+            if debug_signing in text:
+                text = text.replace(debug_signing, release_signing, 1)
+            else:
+                build_types = _find_block(text, "buildTypes")
+                if build_types is None:
+                    raise ValueError("Could not find buildTypes block in build.gradle.")
+                release_block = _find_block(text[build_types[0] : build_types[1] + 1], "release")
+                if release_block is None:
+                    raise ValueError("Could not find release build type in build.gradle.")
+                release_open = build_types[0] + release_block[0]
+                text = text[: release_open + 1] + "\n            " + release_signing + text[release_open + 1 :]
+
+        gradle_gro.write_text(text, encoding="utf-8")
 
 
 def patch_widget_test() -> None:
-    """Replace Flutter's generated template test with one matching MuzixApp."""
+    """Create a small smoke test that matches the actual Muzix root widget."""
     test_path = Path("test/widget_test.dart")
     test_path.parent.mkdir(parents=True, exist_ok=True)
     test_path.write_text(
