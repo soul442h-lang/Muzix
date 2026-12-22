@@ -111,6 +111,7 @@ def patch_manifest() -> None:
             '        <service\n'
             '            android:name="com.ryanheise.audioservice.AudioService"\n'
             '            android:foregroundServiceType="mediaPlayback"\n'
+            '            android:stopWithTask="false"\n'
             '            android:exported="true">\n'
             '            <intent-filter>\n'
             '                <action android:name="android.media.browse.MediaBrowserService" />\n'
