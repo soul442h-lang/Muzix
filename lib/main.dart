@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:just_audio_background/just_audio_background.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +13,7 @@ import 'package:share_plus/share_plus.dart';
 import 'lyrics_service.dart';
 import 'music_service.dart';
 import 'muzix_diagnostics.dart';
+import 'muzix_audio_handler.dart';
 import 'muzix_theme_and_loader.dart';
 
 final AudioPlayer _sharedPlayer = AudioPlayer();
@@ -21,29 +22,33 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await MuzixDiagnostics.startNewSession();
   await MuzixDiagnostics.record(
-    'APP: Flutter binding initialized; source version=2.0.0+7',
+    'APP: Flutter binding initialized; source version=2.0.1+8',
   );
 
-  // Let just_audio_background create and manage the single media session.
-  // Every queued AudioSource below carries a MediaItem tag for notification metadata.
-  await MuzixDiagnostics.record('APP: JustAudioBackground.init starting');
+  // Register the app's existing handler with audio_service. This is the sole
+  // owner of Android's MediaSession and media notification; do not also
+  // initialize just_audio_background, which wraps the same service.
+  await MuzixDiagnostics.record('APP: AudioService.init starting');
   try {
-    await JustAudioBackground.init(
-      androidNotificationChannelId: 'liquid.audio',
-      androidNotificationChannelName: 'Playback',
-      androidNotificationChannelDescription:
-          'Playback controls for music played in Muzix.',
-      androidNotificationOngoing: true,
-      androidStopForegroundOnPause: false,
-      androidShowNotificationBadge: true,
-      // Use the existing app launcher icon; no custom status-bar icon exists yet.
-      androidNotificationIcon: 'drawable/ic_notification',
+    await AudioService.init(
+      builder: () => MuzixAudioHandler(audioPlayer: _sharedPlayer),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'liquid.audio',
+        androidNotificationChannelName: 'Playback',
+        androidNotificationChannelDescription:
+            'Playback controls for music played in Muzix.',
+        androidNotificationOngoing: true,
+        androidStopForegroundOnPause: false,
+        androidShowNotificationBadge: true,
+        androidNotificationIcon: 'drawable/ic_notification',
+      ),
     );
-    await MuzixDiagnostics.record('APP: JustAudioBackground.init completed');
-  } catch (error) {
+    await MuzixDiagnostics.record('APP: AudioService.init completed');
+  } catch (error, stackTrace) {
     await MuzixDiagnostics.record(
-      'APP: JustAudioBackground.init FAILED: ${error.runtimeType}',
+      'APP: AudioService.init FAILED: ${error.runtimeType}: $error',
     );
+    await MuzixDiagnostics.record('APP: AudioService.init stack: $stackTrace');
     rethrow;
   }
   runApp(const MuzixApp());
