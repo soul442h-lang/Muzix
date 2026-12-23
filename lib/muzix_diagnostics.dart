@@ -10,6 +10,19 @@ class MuzixDiagnostics {
     return File('${directory.path}/muzix_diagnostics.txt');
   }
 
+  /// Starts a clean log for this app launch so old runs cannot be mistaken
+  /// for events from the currently installed build.
+  static Future<void> startNewSession() async {
+    try {
+      final file = await _file();
+      final line =
+          '${DateTime.now().toIso8601String()} | DIAGNOSTICS: New app launch; previous log cleared\\n';
+      await file.writeAsString(line, flush: true);
+    } catch (_) {
+      // Diagnostics must never interrupt music playback or app startup.
+    }
+  }
+
   static Future<void> record(String message) async {
     try {
       final file = await _file();
