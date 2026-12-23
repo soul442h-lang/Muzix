@@ -163,6 +163,28 @@ def patch_manifest() -> None:
     manifest_path.write_text(xml, encoding="utf-8")
 
 
+
+def patch_notification_icon() -> None:
+    """Create a dedicated monochrome Android status-bar notification icon."""
+    drawable_dir = Path("android/app/src/main/res/drawable")
+    drawable_dir.mkdir(parents=True, exist_ok=True)
+    icon_path = drawable_dir / "ic_notification.xml"
+    icon_path.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\\n'
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android"\\n'
+        '    android:width="24dp"\\n'
+        '    android:height="24dp"\\n'
+        '    android:viewportWidth="24"\\n'
+        '    android:viewportHeight="24">\\n'
+        '    <path\\n'
+        '        android:fillColor="#FFFFFFFF"\\n'
+        '        android:pathData="M12,3v10.55A4,4 0,1 1 10,9.6V5h8V3z" />\\n'
+        '</vector>\\n',
+        encoding="utf-8",
+    )
+    print("Created dedicated monochrome drawable/ic_notification.xml")
+
+
 def patch_gradle() -> None:
     gradle_kts = Path("android/app/build.gradle.kts")
     gradle_gro = Path("android/app/build.gradle")
@@ -322,5 +344,6 @@ def patch_widget_test() -> None:
 
 if __name__ == "__main__":
     patch_manifest()
+    patch_notification_icon()
     patch_gradle()
     patch_widget_test()
