@@ -14,6 +14,7 @@ import 'lyrics_service.dart';
 import 'music_service.dart';
 import 'muzix_diagnostics.dart';
 import 'muzix_theme_and_loader.dart';
+import 'muzix_about_screen.dart';
 
 final AudioPlayer _sharedPlayer = AudioPlayer();
 
@@ -1037,13 +1038,13 @@ class _SpotifyShellState extends State<SpotifyShell> {
         color: MuzixColors.crimsonRed,
         onRefresh: _loadHomeData,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 98),
+          padding: const EdgeInsets.fromLTRB(16, 7, 16, 98),
           children: [
             Row(
               children: [
                 Container(
-                  width: 36,
-                  height: 36,
+                  width: 32,
+                  height: 32,
                   decoration: const BoxDecoration(
                     shape: BoxShape.circle,
                     gradient: MuzixColors.brandGradient,
@@ -1058,7 +1059,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 8),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1072,15 +1073,15 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     Text(
                       _greetingText(),
                       style: const TextStyle(
-                          fontSize: 22, fontWeight: FontWeight.bold),
+                          fontSize: 19, fontWeight: FontWeight.bold),
                     ),
                   ],
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
             SizedBox(
-              height: 36,
+              height: 34,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: chips.length,
@@ -1446,6 +1447,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
                   style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
                 ),
                 const Spacer(),
+                IconButton(
+                  tooltip: 'Downloads',
+                  icon: const Icon(Icons.download_for_offline_outlined),
+                  onPressed: _openDownloadsScreen,
+                ),
                 TextButton.icon(
                   onPressed: _showMuzixWrappedDialog,
                   icon: const Icon(Icons.auto_graph,
@@ -1678,7 +1684,17 @@ class _SpotifyShellState extends State<SpotifyShell> {
         children: [
           const Text('Settings',
               style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 14),
+          const SizedBox(height: 8),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.info_outline, color: MuzixColors.cobaltBlue),
+            title: const Text('About Muzix'),
+            subtitle: const Text('App version, credits and source information'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const MuzixAboutScreen()),
+            ),
+          ),
           _sectionHeader('Appearance & Theme'),
           SwitchListTile(
             activeThumbColor: MuzixColors.crimsonRed,
@@ -2084,6 +2100,158 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   // ==================== FULL-SCREEN PLAYER + VISUALIZER + SYNCED LYRICS ====================
+  void _openDownloadsScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) {
+          final downloads = _savedSongs
+              .where((song) => _getLocalPath(song.id) != null || song.isDownloaded)
+              .toList();
+          return Scaffold(
+            backgroundColor: _bgColor,
+            appBar: AppBar(
+              backgroundColor: _bgColor,
+              title: const Text('Downloads'),
+              actions: [
+                if (downloads.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Play all downloads',
+                    icon: const Icon(Icons.play_circle_fill),
+                    onPressed: () => _playFromList(downloads, 0),
+                  ),
+              ],
+            ),
+            body: downloads.isEmpty
+                ? const Center(
+                    child: Text('Your downloaded songs will appear here.',
+                        style: TextStyle(color: Colors.white60)),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.only(bottom: 24),
+                    itemCount: downloads.length,
+                    itemBuilder: (_, index) => _buildSongTile(downloads, index),
+                  ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _showQueueManager() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _cardColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            return SafeArea(
+              child: SizedBox(
+                height: MediaQuery.of(sheetContext).size.height * 0.72,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 18, 12, 10),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Text('Playing Queue',
+                                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                          ),
+                          Text('${_queue.length} tracks',
+                              style: const TextStyle(color: Colors.white60)),
+                          IconButton(
+                            tooltip: 'Close queue',
+                            onPressed: () => Navigator.pop(sheetContext),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1, color: Colors.white12),
+                    Expanded(
+                      child: _queue.isEmpty
+                          ? const Center(child: Text('Your queue is empty.'))
+                          : ReorderableListView.builder(
+                              padding: const EdgeInsets.only(bottom: 20),
+                              itemCount: _queue.length,
+                              onReorder: (oldIndex, newIndex) async {
+                                if (newIndex > oldIndex) newIndex--;
+                                if (oldIndex == newIndex) return;
+                                final source = _player.audioSource;
+                                if (source is ConcatenatingAudioSource) {
+                                  await source.move(oldIndex, newIndex);
+                                }
+                                setState(() {
+                                  final moved = _queue.removeAt(oldIndex);
+                                  _queue.insert(newIndex, moved);
+                                  _currentIndex = _player.currentIndex ?? _currentIndex;
+                                });
+                                await _persistPlaybackSession();
+                                setSheetState(() {});
+                              },
+                              itemBuilder: (context, index) {
+                                final song = _queue[index];
+                                final isCurrent = index == _currentIndex;
+                                return ListTile(
+                                  key: ValueKey('queue-${song.id}-$index'),
+                                  leading: Icon(
+                                    isCurrent ? Icons.equalizer : Icons.music_note,
+                                    color: isCurrent ? MuzixColors.warmAmber : Colors.white54,
+                                  ),
+                                  title: Text(song.title,
+                                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
+                                        color: isCurrent ? MuzixColors.warmAmber : Colors.white,
+                                      )),
+                                  subtitle: Text(song.artist,
+                                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (!isCurrent)
+                                        IconButton(
+                                          tooltip: 'Remove from queue',
+                                          icon: const Icon(Icons.close, size: 19),
+                                          onPressed: () async {
+                                            final source = _player.audioSource;
+                                            if (source is ConcatenatingAudioSource) {
+                                              await source.removeAt(index);
+                                            }
+                                            setState(() {
+                                              _queue.removeAt(index);
+                                              _currentIndex = _player.currentIndex ?? _currentIndex;
+                                            });
+                                            await _persistPlaybackSession();
+                                            setSheetState(() {});
+                                          },
+                                        ),
+                                      const Icon(Icons.drag_handle, color: Colors.white38),
+                                    ],
+                                  ),
+                                  onTap: () async {
+                                    await _player.seek(Duration.zero, index: index);
+                                    await _player.play();
+                                    if (sheetContext.mounted) Navigator.pop(sheetContext);
+                                  },
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   void _openFullPlayerSheet() {
     bool showLyricsView = false;
     LyricsResult? lyricsData;
@@ -2160,6 +2328,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
                           ),
                           Row(
                             children: [
+                              IconButton(
+                                tooltip: 'Playing queue',
+                                icon: const Icon(Icons.queue_music_outlined),
+                                onPressed: _showQueueManager,
+                              ),
                               IconButton(
                                 icon: Icon(
                                   Icons.lyrics_outlined,
