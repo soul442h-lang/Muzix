@@ -182,7 +182,16 @@ def patch_notification_icon() -> None:
         '</vector>\n',
         encoding="utf-8",
     )
-    print("Created dedicated monochrome drawable/ic_notification.xml")
+    keep_dir = Path("android/app/src/main/res/raw")
+    keep_dir.mkdir(parents=True, exist_ok=True)
+    keep_path = keep_dir / "keep.xml"
+    keep_path.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<resources xmlns:tools="http://schemas.android.com/tools" '
+        'tools:keep="@drawable/ic_notification" />\n',
+        encoding="utf-8",
+    )
+    print("Created monochrome notification icon and resource keep rule")
 
 
 def patch_gradle() -> None:

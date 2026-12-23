@@ -16,7 +16,7 @@ class MuzixDiagnostics {
     try {
       final file = await _file();
       final line =
-          '${DateTime.now().toIso8601String()} | DIAGNOSTICS: New app launch; previous log cleared\\n';
+          '${DateTime.now().toIso8601String()} | DIAGNOSTICS: New app launch; previous log cleared\n';
       await file.writeAsString(line, flush: true);
     } catch (_) {
       // Diagnostics must never interrupt music playback or app startup.
