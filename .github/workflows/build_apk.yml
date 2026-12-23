@@ -84,6 +84,8 @@ jobs:
           fi
           "$AAPT" dump badging "$APK" > build/diagnostics/apk-badging.txt
           "$AAPT" dump xmltree "$APK" AndroidManifest.xml > build/diagnostics/packaged-AndroidManifest.txt
+          "$AAPT" dump resources "$APK" > /tmp/muzix-packaged-resources.txt
+          grep -q 'drawable/ic_notification' /tmp/muzix-packaged-resources.txt || { echo "Custom notification icon is missing from the APK."; exit 1; }
           {
             echo "Muzix Android media-service diagnostic"
             echo "Workflow run: ${{ github.run_number }}"
@@ -91,6 +93,8 @@ jobs:
             echo
             echo "APK package/version:"
             grep -m 1 "^package:" build/diagnostics/apk-badging.txt || true
+            echo
+            echo "Custom notification icon: drawable/ic_notification (verified in APK resource table)"
             echo
             echo "Relevant entries found in the final packaged manifest:"
             grep -E "AudioService|AudioServiceActivity|MediaButtonReceiver|FOREGROUND_SERVICE|POST_NOTIFICATIONS|WAKE_LOCK|INTERNET|mediaPlayback|MediaBrowserService|MEDIA_BUTTON" build/diagnostics/packaged-AndroidManifest.txt || true

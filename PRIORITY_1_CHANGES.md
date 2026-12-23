@@ -8,10 +8,12 @@
 - Official-track ranking is now connected to the actual search results instead of remaining an unused helper.
 
 ## Android playback integration
-- The app uses one `AudioService` handler connected to the same `AudioPlayer` used by the visible player. It does not initialise a second background media service.
-- Current track metadata, artwork, queue, duration, play/pause, seek, next, and previous actions are published to the Android media session.
-- Notification and lock-screen next/previous actions are connected to the active queue.
-- The Android scaffold patch now adds each required permission independently, so an existing partial manifest cannot accidentally miss `INTERNET` or notification permissions.
+- The app uses `JustAudioBackground` with one shared `AudioPlayer`; the package internally owns the `audio_service` media session. The older custom `MuzixAudioHandler` file is not initialized and is not part of the active playback path.
+- The shared player is constructed only after `JustAudioBackground.init()` completes, ensuring it attaches to the background platform wrapper.
+- Every source loaded by the app is created through `_buildAudioSource()` with a `MediaItem` tag. Online and local/downloaded sources both receive track metadata.
+- The active queue, metadata, duration, play/pause, seek, next, and previous controls are handled by `just_audio_background` for the notification and lock screen.
+- The generated monochrome notification icon is explicitly selected by the background service and preserved in Android resources.
+- The Android scaffold patch adds required permissions independently. The app checks/requests notification permission on Android 13+ when the user first starts playback.
 
 ## Other app updates retained
 - Separate persisted liked-song IDs from downloaded-file state.

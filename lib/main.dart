@@ -10,13 +10,14 @@ import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'lyrics_service.dart';
 import 'music_service.dart';
 import 'muzix_diagnostics.dart';
 import 'muzix_theme_and_loader.dart';
 import 'muzix_about_screen.dart';
 
-final AudioPlayer _sharedPlayer = AudioPlayer();
+late final AudioPlayer _sharedPlayer;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,7 +38,8 @@ Future<void> main() async {
       androidNotificationOngoing: true,
       androidStopForegroundOnPause: false,
       androidShowNotificationBadge: true,
-      // Use the existing app launcher icon; no custom status-bar icon exists yet.
+      androidNotificationIcon: 'drawable/ic_notification',
+      androidNotificationClickStartsActivity: true,
     );
     await MuzixDiagnostics.record('APP: JustAudioBackground.init completed');
   } catch (error) {
@@ -46,6 +48,11 @@ Future<void> main() async {
     );
     rethrow;
   }
+  // Create the only player after JustAudioBackground installs its platform wrapper.
+  _sharedPlayer = AudioPlayer(handleInterruptions: true);
+  await MuzixDiagnostics.record(
+    'PLAYER: single AudioPlayer created after background service initialization',
+  );
   runApp(const MuzixApp());
 }
 
@@ -130,6 +137,12 @@ class _SpotifyShellState extends State<SpotifyShell> {
   Map<String, String> _songTitlesCache = {};
   Map<String, int> _artistPlayCounts = {};
   Timer? _statsTimer;
+  SharedPreferences? _preferences;
+  bool _statsWriteInProgress = false;
+  bool _sessionWriteInProgress = false;
+  bool _notificationPermissionAttempted = false;
+  final List<StreamSubscription<dynamic>> _playerSubscriptions = [];
+  DateTime _lastPositionUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
 
   // Active Queue & Player State
   List<Song> _queue = [];
@@ -163,14 +176,14 @@ class _SpotifyShellState extends State<SpotifyShell> {
         'PLAYER: shared AudioPlayer attached; JustAudioBackground owns media session',
       ),
     );
-    _player.playerStateStream.listen((state) {
+    _playerSubscriptions.add(_player.playerStateStream.listen((state) {
       unawaited(
         MuzixDiagnostics.record(
           'PLAYER_STATE: playing=${state.playing}, processing=${state.processingState.name}',
         ),
       );
-    });
-    _player.sequenceStateStream.listen((state) {
+    }));
+    _playerSubscriptions.add(_player.sequenceStateStream.listen((state) {
       final source = state?.currentSource;
       final tag = source?.tag;
       unawaited(
@@ -179,11 +192,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
           'tagIsMediaItem=${tag is MediaItem}',
         ),
       );
-    });
+    }));
     _audioReady = _initAudio();
-    _loadPreferencesAndData();
+    unawaited(_loadPreferencesAndData());
     _startListeningTracker();
-    _player.playbackEventStream.listen(
+    _playerSubscriptions.add(_player.playbackEventStream.listen(
       (_) {},
       onError: (Object error) async {
         // Try the next queued track after a playback failure. The audio
@@ -196,18 +209,27 @@ class _SpotifyShellState extends State<SpotifyShell> {
           // Keep the failure contained; the handler reports media-session state.
         }
       },
-    );
+    ));
   }
 
   void _startListeningTracker() {
     _statsTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
-      if (_isPlaying && _currentSong != null) {
-        _totalListeningSeconds += 5;
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setInt('wrapped_total_sec', _totalListeningSeconds);
-      }
-      if (_queue.isNotEmpty) {
-        await _persistPlaybackSession();
+      if (_statsWriteInProgress) return;
+      _statsWriteInProgress = true;
+      try {
+        if (_isPlaying && _currentSong != null) {
+          _totalListeningSeconds += 5;
+          final prefs = _preferences ?? await SharedPreferences.getInstance();
+          _preferences = prefs;
+          await prefs.setInt('wrapped_total_sec', _totalListeningSeconds);
+        }
+        if (_queue.isNotEmpty) await _persistPlaybackSession();
+      } catch (error) {
+        await MuzixDiagnostics.record(
+          'STATS: periodic persistence failed (${error.runtimeType})',
+        );
+      } finally {
+        _statsWriteInProgress = false;
       }
     });
   }
@@ -215,8 +237,12 @@ class _SpotifyShellState extends State<SpotifyShell> {
   Future<void> _initAudio() async {
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.music());
+    await MuzixDiagnostics.record(
+      'AUDIO_SESSION: music configuration applied; player interruption handling enabled',
+    );
+    if (!mounted) return;
 
-    _player.playerStateStream.listen((state) {
+    _playerSubscriptions.add(_player.playerStateStream.listen((state) {
       if (!mounted) return;
       setState(() {
         _isPlaying = state.playing &&
@@ -230,9 +256,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
         _isCrossfading = false;
         unawaited(_player.setVolume(_currentVolume));
       }
-    });
+    }));
 
-    _player.currentIndexStream.listen((idx) {
+    _playerSubscriptions.add(_player.currentIndexStream.listen((idx) {
       if (mounted && idx != null && idx >= 0 && idx < _queue.length) {
         setState(() => _currentIndex = idx);
         if (idx != _lastRecordedQueueIndex) {
@@ -240,17 +266,64 @@ class _SpotifyShellState extends State<SpotifyShell> {
           _recordTrackPlay(_queue[idx]);
         }
       }
-    });
+    }));
 
-    _player.positionStream.listen((pos) {
+    _playerSubscriptions.add(_player.positionStream.listen((pos) {
       if (!mounted) return;
-      setState(() => _position = pos);
-      _handleSmoothCrossfade(pos);
-    });
+      final now = DateTime.now();
+      // The position stream updates several times per second. Limit rebuilds
+      // of the full tab tree to four per second; the full-player slider has its
+      // own StreamBuilder and remains independently responsive.
+      if (now.difference(_lastPositionUiUpdate) >=
+              const Duration(milliseconds: 250) ||
+          pos == Duration.zero) {
+        _lastPositionUiUpdate = now;
+        setState(() => _position = pos);
+      }
+      unawaited(_handleSmoothCrossfade(pos));
+    }));
 
-    _player.durationStream.listen((dur) {
-      if (mounted && dur != null) setState(() => _duration = dur);
-    });
+    _playerSubscriptions.add(_player.durationStream.listen((dur) {
+      if (mounted && dur != null && dur != _duration) {
+        setState(() => _duration = dur);
+      }
+    }));
+  }
+
+  Future<void> _ensureNotificationPermission() async {
+    if (!Platform.isAndroid || _notificationPermissionAttempted) return;
+    _notificationPermissionAttempted = true;
+    try {
+      var status = await Permission.notification.status;
+      if (status.isDenied) {
+        status = await Permission.notification.request();
+      }
+      await MuzixDiagnostics.record(
+        'NOTIFICATION_PERMISSION: status=${status.name}',
+      );
+      if (!status.isGranted && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Allow Muzix notifications to show playback controls.',
+            ),
+            action: SnackBarAction(
+              label: 'SETTINGS',
+              onPressed: () => openAppSettings(),
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      await MuzixDiagnostics.record(
+        'NOTIFICATION_PERMISSION: request failed (${error.runtimeType})',
+      );
+    }
+  }
+
+  Future<void> _playWithNotificationPermission() async {
+    await _ensureNotificationPermission();
+    await _player.play();
   }
 
   MediaItem _mediaItemForSong(Song song, {Duration? duration}) => MediaItem(
@@ -298,6 +371,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
   Future<void> _loadPreferencesAndData() async {
     final prefs = await SharedPreferences.getInstance();
+    _preferences = prefs;
+    if (!mounted) return;
     setState(() {
       _amoledBlack = prefs.getBool('amoledBlack') ?? true;
       _dataSaverImages = prefs.getBool('dataSaverImages') ?? false;
@@ -361,17 +436,33 @@ class _SpotifyShellState extends State<SpotifyShell> {
     final storedLikedIds = prefs.getStringList('liked_song_ids_v1');
     final loadedSaved = <Song>[];
     for (final item in rawSaved) {
-      final s = Song.fromSavedJson(jsonDecode(item));
-      if (s.localPath != null && !File(s.localPath!).existsSync()) {
-        s.localPath = null;
+      try {
+        final decoded = jsonDecode(item);
+        if (decoded is! Map) continue;
+        final song = Song.fromSavedJson(Map<String, dynamic>.from(decoded));
+        if (song.localPath != null && !await File(song.localPath!).exists()) {
+          song.localPath = null;
+        }
+        loadedSaved.add(song);
+      } catch (_) {
+        // One damaged saved-song entry must not block app startup.
       }
-      loadedSaved.add(s);
     }
 
     final rawSession = prefs.getStringList('last_session_v1') ?? [];
-    final loadedSession = rawSession
-        .map((e) => Song.fromSavedJson(jsonDecode(e)))
-        .toList();
+    final loadedSession = <Song>[];
+    for (final entry in rawSession) {
+      try {
+        final decoded = jsonDecode(entry);
+        if (decoded is Map) {
+          loadedSession.add(
+            Song.fromSavedJson(Map<String, dynamic>.from(decoded)),
+          );
+        }
+      } catch (_) {
+        // Skip an invalid history item and restore the remaining entries.
+      }
+    }
 
     if (storedLikedIds != null) {
       _likedSongIds
@@ -396,6 +487,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     }
 
     await _audioReady;
+    if (!mounted) return;
     if (_loadLastSessionOnStart) {
       await _restorePlaybackSession(prefs);
     }
@@ -647,7 +739,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   Future<void> _persistSavedSongs() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = _preferences ?? await SharedPreferences.getInstance();
+    _preferences = prefs;
     final encoded = _savedSongs.map((s) => jsonEncode(s.toJson())).toList();
     await prefs.setStringList('saved_songs_v2', encoded);
   }
@@ -686,10 +779,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
     final path = _getLocalPath(song.id) ?? song.localPath;
     if (path != null && path.isNotEmpty) {
       final file = File(path);
-      if (await file.exists()) {
-        await file.delete();
-      }
+      if (await file.exists()) await file.delete();
     }
+    if (!mounted) return;
     final idx = _savedSongs.indexWhere((s) => s.id == song.id);
     setState(() {
       song.localPath = null;
@@ -755,13 +847,18 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
       song.localPath = filePath;
       final existingIdx = _savedSongs.indexWhere((saved) => saved.id == song.id);
-      setState(() {
+      void updateSavedSong() {
         if (existingIdx >= 0) {
           _savedSongs[existingIdx].localPath = filePath;
         } else {
           _savedSongs.insert(0, song);
         }
-      });
+      }
+      if (mounted) {
+        setState(updateSavedSong);
+      } else {
+        updateSavedSong();
+      }
       await _persistSavedSongs();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -828,6 +925,23 @@ class _SpotifyShellState extends State<SpotifyShell> {
     }
   }
 
+  void _clearSearch() {
+    _searchController.clear();
+    _searchRequestId++;
+    if (!mounted) return;
+    setState(() {
+      _searchResults = [];
+      _searchLoading = false;
+      _searchError = null;
+      _hasSearched = false;
+    });
+  }
+
+  void _searchFromHome(String query) {
+    setState(() => _selectedTab = 1);
+    _performSearch(query);
+  }
+
   Future<void> _performSearch(String query) async {
     if (query.trim().isEmpty) return;
     final requestId = ++_searchRequestId;
@@ -869,6 +983,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     });
 
     try {
+      await _ensureNotificationPermission();
       _lastRecordedQueueIndex = index;
       await _player.setVolume(_currentVolume);
       await _player.setAudioSource(
@@ -889,9 +1004,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   Future<void> _persistPlaybackSession() async {
-    if (_queue.isEmpty) return;
+    if (_queue.isEmpty || _sessionWriteInProgress) return;
+    _sessionWriteInProgress = true;
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = _preferences ?? await SharedPreferences.getInstance();
+      _preferences = prefs;
       await prefs.setStringList(
         'playback_queue_v1',
         _queue.map((song) => jsonEncode(song.toJson())).toList(),
@@ -900,6 +1017,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
       await prefs.setInt('playback_position_ms_v1', _position.inMilliseconds);
     } catch (_) {
       // Session persistence is best-effort and must never interrupt playback.
+    } finally {
+      _sessionWriteInProgress = false;
     }
   }
 
@@ -967,7 +1086,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
   @override
   void dispose() {
     _statsTimer?.cancel();
-    _persistPlaybackSession();
+    unawaited(_persistPlaybackSession());
+    for (final subscription in _playerSubscriptions) {
+      unawaited(subscription.cancel());
+    }
+    _playerSubscriptions.clear();
     _searchController.dispose();
     super.dispose();
   }
@@ -1080,6 +1203,32 @@ class _SpotifyShellState extends State<SpotifyShell> {
               ],
             ),
             const SizedBox(height: 10),
+            TextField(
+              controller: _searchController,
+              style: const TextStyle(color: Colors.white),
+              textInputAction: TextInputAction.search,
+              onSubmitted: _searchFromHome,
+              decoration: InputDecoration(
+                hintText: 'Search songs, artists...',
+                hintStyle: const TextStyle(color: Colors.white54),
+                prefixIcon: const Icon(Icons.search, color: Colors.white70),
+                suffixIcon: _searchController.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear search',
+                        icon: const Icon(Icons.close, color: Colors.white70),
+                        onPressed: _clearSearch,
+                      ),
+                filled: true,
+                fillColor: _cardColor,
+                contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
             SizedBox(
               height: 34,
               child: ListView.separated(
@@ -1329,16 +1478,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 suffixIcon: _searchController.text.isNotEmpty
                     ? IconButton(
                         icon: const Icon(Icons.clear, color: Colors.black87),
-                        onPressed: () {
-                          _searchController.clear();
-                          _searchRequestId++;
-                          setState(() {
-                            _searchResults = [];
-                            _searchLoading = false;
-                            _searchError = null;
-                            _hasSearched = false;
-                          });
-                        },
+                        onPressed: _clearSearch,
                       )
                     : null,
                 border: OutlineInputBorder(
@@ -2068,8 +2208,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
                         color: MuzixColors.cobaltBlue,
                         size: 28,
                       ),
-                      onPressed: () =>
-                          _isPlaying ? _player.pause() : _player.play(),
+                      onPressed: () => _isPlaying
+                          ? _player.pause()
+                          : _playWithNotificationPermission(),
                     ),
                   if (_miniShowNext)
                     IconButton(
@@ -2235,7 +2376,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                   ),
                                   onTap: () async {
                                     await _player.seek(Duration.zero, index: index);
-                                    await _player.play();
+                                    await _playWithNotificationPermission();
                                     if (sheetContext.mounted) Navigator.pop(sheetContext);
                                   },
                                 );
@@ -2542,8 +2683,12 @@ class _SpotifyShellState extends State<SpotifyShell> {
                             },
                           ),
                           GestureDetector(
-                            onTap: () {
-                              _player.playing ? _player.pause() : _player.play();
+                            onTap: () async {
+                              if (_player.playing) {
+                                await _player.pause();
+                              } else {
+                                await _playWithNotificationPermission();
+                              }
                               setModalState(() {});
                             },
                             child: Container(
