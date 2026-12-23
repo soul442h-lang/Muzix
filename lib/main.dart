@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:just_audio_background/just_audio_background.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-import 'muzix_media3_player.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
@@ -15,7 +17,7 @@ import 'muzix_diagnostics.dart';
 import 'muzix_theme_and_loader.dart';
 import 'muzix_about_screen.dart';
 
-late final MuzixMedia3Player _sharedPlayer;
+late final AudioPlayer _sharedPlayer;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -24,12 +26,32 @@ Future<void> main() async {
     'APP: Flutter binding initialized; source version=2.0.1+8',
   );
 
-  // Native Media3 ExoPlayer and MediaSessionService own playback.
-  await MuzixDiagnostics.record('APP: Native Media3 initialization starting');
-  _sharedPlayer = MuzixMedia3Player();
-  await _sharedPlayer.initialize();
+  // Let just_audio_background create and manage the single media session.
+  // Every queued AudioSource below carries a MediaItem tag for notification metadata.
+  await MuzixDiagnostics.record('APP: JustAudioBackground.init starting');
+  try {
+    await JustAudioBackground.init(
+      androidNotificationChannelId: 'liquid.audio',
+      androidNotificationChannelName: 'Playback',
+      androidNotificationChannelDescription:
+          'Playback controls for music played in Muzix.',
+      androidNotificationOngoing: true,
+      androidStopForegroundOnPause: false,
+      androidShowNotificationBadge: true,
+      androidNotificationIcon: 'drawable/ic_notification',
+      androidNotificationClickStartsActivity: true,
+    );
+    await MuzixDiagnostics.record('APP: JustAudioBackground.init completed');
+  } catch (error) {
+    await MuzixDiagnostics.record(
+      'APP: JustAudioBackground.init FAILED: ${error.runtimeType}',
+    );
+    rethrow;
+  }
+  // Create the only player after JustAudioBackground installs its platform wrapper.
+  _sharedPlayer = AudioPlayer(handleInterruptions: true);
   await MuzixDiagnostics.record(
-    'PLAYER: native Media3 ExoPlayer connected; MediaSessionService active',
+    'PLAYER: single AudioPlayer created after background service initialization',
   );
   runApp(const MuzixApp());
 }
@@ -65,7 +87,7 @@ class SpotifyShell extends StatefulWidget {
 class _SpotifyShellState extends State<SpotifyShell> {
   final MusicService _musicService = MusicService();
   final LyricsService _lyricsService = LyricsService();
-  final MuzixMedia3Player _player = _sharedPlayer;
+  final AudioPlayer _player = _sharedPlayer;
   final TextEditingController _searchController = TextEditingController();
 
   int _selectedTab = 0;
@@ -151,13 +173,23 @@ class _SpotifyShellState extends State<SpotifyShell> {
     super.initState();
     unawaited(
       MuzixDiagnostics.record(
-        'PLAYER: Flutter UI attached to native Media3 player and MediaSession',
+        'PLAYER: shared AudioPlayer attached; JustAudioBackground owns media session',
       ),
     );
     _playerSubscriptions.add(_player.playerStateStream.listen((state) {
       unawaited(
         MuzixDiagnostics.record(
           'PLAYER_STATE: playing=${state.playing}, processing=${state.processingState.name}',
+        ),
+      );
+    }));
+    _playerSubscriptions.add(_player.sequenceStateStream.listen((state) {
+      final source = state?.currentSource;
+      final tag = source?.tag;
+      unawaited(
+        MuzixDiagnostics.record(
+          'MEDIA_ITEM: hasCurrentSource=${source != null}, '
+          'tagIsMediaItem=${tag is MediaItem}',
         ),
       );
     }));
@@ -203,9 +235,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   Future<void> _initAudio() async {
-    await _player.initialize();
+    final session = await AudioSession.instance;
+    await session.configure(const AudioSessionConfiguration.music());
     await MuzixDiagnostics.record(
-      'AUDIO_SESSION: native Media3 ExoPlayer manages audio focus and noisy-route handling',
+      'AUDIO_SESSION: music configuration applied; player interruption handling enabled',
     );
     if (!mounted) return;
 
@@ -293,20 +326,16 @@ class _SpotifyShellState extends State<SpotifyShell> {
     await _player.play();
   }
 
-  Map<String, dynamic> _mediaItemForSong(Song song) {
-    final savedLocal = _getLocalPath(song.id) ?? song.localPath;
-    final sourceUri = savedLocal != null && File(savedLocal).existsSync()
-        ? Uri.file(savedLocal).toString()
-        : song.getStreamForQuality(_streamQuality);
-    return {
-      'id': song.id,
-      'title': song.title,
-      'artist': song.artist,
-      'album': song.album.isNotEmpty ? song.album : 'Muzix',
-      'uri': sourceUri,
-      if (song.imageUrl.startsWith('http')) 'artUri': song.imageUrl,
-    };
-  }
+  MediaItem _mediaItemForSong(Song song, {Duration? duration}) => MediaItem(
+        id: song.id,
+        title: song.title,
+        artist: song.artist,
+        album: song.album.isNotEmpty ? song.album : 'Muzix',
+        artUri: song.imageUrl.startsWith('http')
+            ? Uri.tryParse(song.imageUrl)
+            : null,
+        duration: duration,
+      );
 
   Future<void> _handleSmoothCrossfade(Duration pos) async {
     final fadeWindowMs = _crossfadeSeconds * 1000;
@@ -933,8 +962,18 @@ class _SpotifyShellState extends State<SpotifyShell> {
     });
   }
 
-  Map<String, dynamic> _buildMediaItem(Song song) =>
-      _mediaItemForSong(song);
+  AudioSource _buildAudioSource(Song song) {
+    final savedLocal = _getLocalPath(song.id) ?? song.localPath;
+    final tag = _mediaItemForSong(song);
+
+    if (savedLocal != null && File(savedLocal).existsSync()) {
+      return AudioSource.file(savedLocal, tag: tag);
+    }
+    return AudioSource.uri(
+      Uri.parse(song.getStreamForQuality(_streamQuality)),
+      tag: tag,
+    );
+  }
 
   Future<void> _playFromList(List<Song> list, int index) async {
     if (list.isEmpty || index < 0 || index >= list.length) return;
@@ -947,8 +986,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
       await _ensureNotificationPermission();
       _lastRecordedQueueIndex = index;
       await _player.setVolume(_currentVolume);
-      await _player.setQueue(
-        _queue.map(_buildMediaItem).toList(),
+      await _player.setAudioSource(
+        ConcatenatingAudioSource(
+          children: _queue.map(_buildAudioSource).toList(),
+        ),
         initialIndex: index,
       );
       await _recordTrackPlay(_queue[index]);
@@ -1004,12 +1045,12 @@ class _SpotifyShellState extends State<SpotifyShell> {
         _currentIndex = restoredIndex;
       }
       _lastRecordedQueueIndex = restoredIndex;
-      await _player.setQueue(
-        restoredQueue.map(_buildMediaItem).toList(),
-        initialIndex: restoredIndex,
-        initialPosition: Duration(
-          milliseconds: storedPosition < 0 ? 0 : storedPosition,
+      await _player.setAudioSource(
+        ConcatenatingAudioSource(
+          children: restoredQueue.map(_buildAudioSource).toList(),
         ),
+        initialIndex: restoredIndex,
+        initialPosition: Duration(milliseconds: storedPosition < 0 ? 0 : storedPosition),
       );
       await _player.pause();
       if (mounted) {
@@ -2281,7 +2322,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
                               onReorder: (oldIndex, newIndex) async {
                                 if (newIndex > oldIndex) newIndex--;
                                 if (oldIndex == newIndex) return;
-                                await _player.moveMediaItem(oldIndex, newIndex);
+                                final source = _player.audioSource;
+                                if (source is ConcatenatingAudioSource) {
+                                  await source.move(oldIndex, newIndex);
+                                }
                                 setState(() {
                                   final moved = _queue.removeAt(oldIndex);
                                   _queue.insert(newIndex, moved);
@@ -2315,7 +2359,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                           tooltip: 'Remove from queue',
                                           icon: const Icon(Icons.close, size: 19),
                                           onPressed: () async {
-                                             await _player.removeMediaItem(index);
+                                            final source = _player.audioSource;
+                                            if (source is ConcatenatingAudioSource) {
+                                              await source.removeAt(index);
+                                            }
                                             setState(() {
                                               _queue.removeAt(index);
                                               _currentIndex = _player.currentIndex ?? _currentIndex;
