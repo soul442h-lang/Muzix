@@ -436,6 +436,17 @@ class MusicService {
             : null,
       ),
     );
-    return officialRanked.take(limit).toList();
+    return deduplicateSearchTracks<Song>(
+      officialRanked,
+      extract: (song) => SearchTrackCandidate(
+        id: song.id,
+        title: song.title,
+        artist: song.artist,
+        channelOrLabel: song.album,
+        duration: song.durationSec > 0
+            ? Duration(seconds: song.durationSec)
+            : null,
+      ),
+    ).take(limit).toList();
   }
 }

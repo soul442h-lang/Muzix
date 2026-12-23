@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:muzix/music_service.dart';
+import 'package:muzix/official_search_ranker.dart';
 
 void main() {
   group('Song.fromApiJson', () {
@@ -53,6 +54,46 @@ void main() {
       expect(song.album, 'Test Album');
       expect(song.imageUrl, 'https://example.com/cover.jpg');
       expect(song.streamUrl, 'https://example.com/audio.m4a');
+    });
+  });
+
+  group('deduplicateSearchTracks', () {
+    test('removes duplicate IDs and exact title/artist duplicates only', () {
+      final tracks = [
+        const SearchTrackCandidate(
+          id: 'one',
+          title: 'Believer',
+          artist: 'Imagine Dragons',
+        ),
+        const SearchTrackCandidate(
+          id: 'two',
+          title: ' believer ',
+          artist: 'IMAGINE DRAGONS',
+        ),
+        const SearchTrackCandidate(
+          id: 'three',
+          title: 'Believer (Live)',
+          artist: 'Imagine Dragons',
+        ),
+        const SearchTrackCandidate(
+          id: 'four',
+          title: 'Believer',
+          artist: 'Other Artist',
+        ),
+        const SearchTrackCandidate(
+          id: 'four',
+          title: 'Different title',
+          artist: 'Another Artist',
+        ),
+      ];
+
+      final unique = deduplicateSearchTracks<SearchTrackCandidate>(
+        tracks,
+        extract: (track) => track,
+      );
+
+      expect(unique.map((track) => track.id).toList(),
+          ['one', 'three', 'four']);
     });
   });
 }

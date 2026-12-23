@@ -60,9 +60,9 @@ class LyricsService {
       }
     } catch (_) {}
 
-    final empty = LyricsResult(syncedLines: [], plainLyrics: '');
-    _cache[key] = empty;
-    return empty;
+    // Empty results may be caused by a temporary provider/network failure.
+    // Leave them uncached so a later request can retry.
+    return LyricsResult(syncedLines: [], plainLyrics: '');
   }
 
   List<LyricLine> _parseLrc(String lrc) {

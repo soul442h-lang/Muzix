@@ -1,3 +1,34 @@
+List<T> deduplicateSearchTracks<T>(
+  List<T> items, {
+  required SearchTrackCandidate Function(T item) extract,
+}) {
+  String normalize(String value) => value
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ');
+
+  final seenIds = <String>{};
+  final seenTrackKeys = <String>{};
+  final unique = <T>[];
+
+  for (final item in items) {
+    final track = extract(item);
+    final id = track.id.trim().toLowerCase();
+    final title = normalize(track.title);
+    final artist = normalize(track.artist);
+    final trackKey = '$title::$artist';
+
+    if (id.isNotEmpty && !seenIds.add(id)) continue;
+    if (title.isNotEmpty && artist.isNotEmpty &&
+        !seenTrackKeys.add(trackKey)) {
+      continue;
+    }
+    unique.add(item);
+  }
+  return unique;
+}
+
 class SearchTrackCandidate {
   final String id;
   final String title;

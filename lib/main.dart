@@ -21,7 +21,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await MuzixDiagnostics.startNewSession();
   await MuzixDiagnostics.record(
-    'APP: Flutter binding initialized; source version=2.0.0+7',
+    'APP: Flutter binding initialized; source version=2.0.1+8',
   );
 
   // Let just_audio_background create and manage the single media session.
@@ -107,6 +107,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
   List<Song> _madeForYou = [];
   List<Song> _chillMix = [];
   bool _homeLoading = true;
+  String? _homeError;
 
   // Search State
   List<Song> _searchResults = [];
@@ -217,10 +218,17 @@ class _SpotifyShellState extends State<SpotifyShell> {
     _player.playerStateStream.listen((state) {
       if (!mounted) return;
       setState(() {
-        _isPlaying = state.playing;
+        _isPlaying = state.playing &&
+            state.processingState != ProcessingState.completed;
         _isBuffering = state.processingState == ProcessingState.loading ||
             state.processingState == ProcessingState.buffering;
       });
+      if ((!state.playing ||
+              state.processingState == ProcessingState.completed) &&
+          _isCrossfading) {
+        _isCrossfading = false;
+        unawaited(_player.setVolume(_currentVolume));
+      }
     });
 
     _player.currentIndexStream.listen((idx) {
@@ -256,6 +264,23 @@ class _SpotifyShellState extends State<SpotifyShell> {
       );
 
   Future<void> _handleSmoothCrossfade(Duration pos) async {
+    final fadeWindowMs = _crossfadeSeconds * 1000;
+    final remainingMs = _duration.inMilliseconds - pos.inMilliseconds;
+
+    // A queue edit, pause, completed track, or disabled fade can invalidate
+    // a fade after volume has already been lowered. Restore the user's volume.
+    if (_isCrossfading &&
+        (!_isPlaying ||
+            _crossfadeSeconds <= 0 ||
+            !_player.hasNext ||
+            _duration.inSeconds <= _crossfadeSeconds + 2 ||
+            remainingMs > fadeWindowMs ||
+            remainingMs <= 0)) {
+      _isCrossfading = false;
+      await _player.setVolume(_currentVolume);
+      return;
+    }
+
     if (_crossfadeSeconds <= 0 ||
         !_isPlaying ||
         _duration.inSeconds <= _crossfadeSeconds + 2 ||
@@ -263,16 +288,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
       return;
     }
 
-    final remainingMs = _duration.inMilliseconds - pos.inMilliseconds;
-    final fadeWindowMs = _crossfadeSeconds * 1000;
-
     if (remainingMs > 0 && remainingMs <= fadeWindowMs) {
       _isCrossfading = true;
       final ratio = (remainingMs / fadeWindowMs).clamp(0.05, 1.0).toDouble();
       await _player.setVolume(ratio * _currentVolume);
-    } else if (_isCrossfading && remainingMs > fadeWindowMs) {
-      _isCrossfading = false;
-      await _player.setVolume(_currentVolume);
     }
   }
 
@@ -774,19 +793,37 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   Future<void> _loadHomeData() async {
-    setState(() => _homeLoading = true);
-    final results = await Future.wait([
-      _musicService.searchSongs('Top Bollywood Hits 2026', limit: 12),
-      _musicService.searchSongs('Arijit Singh Songs', limit: 10),
-      _musicService.searchSongs('English Pop Hits', limit: 10),
-    ]);
     if (mounted) {
+      setState(() {
+        _homeLoading = true;
+        _homeError = null;
+      });
+    }
+    try {
+      final results = await Future.wait([
+        _musicService.searchSongs('Top Bollywood Hits 2026', limit: 12),
+        _musicService.searchSongs('Arijit Singh Songs', limit: 10),
+        _musicService.searchSongs('English Pop Hits', limit: 10),
+      ]);
+      if (!mounted) return;
       setState(() {
         _trendingSongs = results[0];
         _madeForYou = results[1];
         _chillMix = results[2];
         _homeLoading = false;
+        _homeError = results.every((songs) => songs.isEmpty)
+            ? 'Music is temporarily unavailable. Check your connection and try again.'
+            : null;
       });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _homeLoading = false;
+        _homeError = 'Could not load your music. Please try again.';
+      });
+      await MuzixDiagnostics.record(
+        'HOME: feed loading failed (${error.runtimeType})',
+      );
     }
   }
 
@@ -902,10 +939,14 @@ class _SpotifyShellState extends State<SpotifyShell> {
           _isPlaying = false;
         });
       }
-    } catch (_) {
-      await prefs.remove('playback_queue_v1');
-      await prefs.remove('playback_index_v1');
-      await prefs.remove('playback_position_ms_v1');
+    } catch (error) {
+      // Keep the saved queue and position: a temporary network/source failure
+      // must not erase the user's last playback session.
+      _queue = [];
+      _currentIndex = -1;
+      await MuzixDiagnostics.record(
+        'SESSION: restore deferred; saved queue preserved (${error.runtimeType})',
+      );
     }
   }
 
@@ -1081,6 +1122,30 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 padding: EdgeInsets.only(top: 90),
                 child: Center(
                   child: MuzixLoader(size: 72, label: 'Tuning your mix...'),
+                ),
+              )
+            else if (_homeError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 90, left: 24, right: 24),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.cloud_off, color: Colors.white54, size: 34),
+                      const SizedBox(height: 12),
+                      Text(
+                        _homeError!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                      const SizedBox(height: 14),
+                      OutlinedButton.icon(
+                        onPressed: _loadHomeData,
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('RETRY'),
+                      ),
+                    ],
+                  ),
                 ),
               )
             else ...[
@@ -2432,7 +2497,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     );
   }
 
-  Widget _albumImage(String url, double size, {bool dataSaverImages = false}) {
+  Widget _albumImage(String url, double size) {
     if (url.isEmpty) {
       return Container(
         width: size,
@@ -2441,7 +2506,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
         child: Icon(Icons.music_note, color: Colors.white54, size: size * 0.4),
       );
     }
-    final displayUrl = dataSaverImages
+    final displayUrl = _dataSaverImages
         ? url.replaceAll('500x500', '150x150')
         : url;
     return Image.network(
