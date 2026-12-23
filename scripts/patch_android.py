@@ -170,16 +170,16 @@ def patch_notification_icon() -> None:
     drawable_dir.mkdir(parents=True, exist_ok=True)
     icon_path = drawable_dir / "ic_notification.xml"
     icon_path.write_text(
-        '<?xml version="1.0" encoding="utf-8"?>\\n'
-        '<vector xmlns:android="http://schemas.android.com/apk/res/android"\\n'
-        '    android:width="24dp"\\n'
-        '    android:height="24dp"\\n'
-        '    android:viewportWidth="24"\\n'
-        '    android:viewportHeight="24">\\n'
-        '    <path\\n'
-        '        android:fillColor="#FFFFFFFF"\\n'
-        '        android:pathData="M12,3v10.55A4,4 0,1 1 10,9.6V5h8V3z" />\\n'
-        '</vector>\\n',
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    android:width="24dp"\n'
+        '    android:height="24dp"\n'
+        '    android:viewportWidth="24"\n'
+        '    android:viewportHeight="24">\n'
+        '    <path\n'
+        '        android:fillColor="#FFFFFFFF"\n'
+        '        android:pathData="M12,3v10.55A4,4 0,1 1 10,9.6V5h8V3z" />\n'
+        '</vector>\n',
         encoding="utf-8",
     )
     print("Created dedicated monochrome drawable/ic_notification.xml")
