@@ -19,7 +19,10 @@ final AudioPlayer _sharedPlayer = AudioPlayer();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await MuzixDiagnostics.record('APP: Flutter binding initialized');
+  await MuzixDiagnostics.startNewSession();
+  await MuzixDiagnostics.record(
+    'APP: Flutter binding initialized; source version=2.0.0+7',
+  );
 
   // Let just_audio_background create and manage the single media session.
   // Every queued AudioSource below carries a MediaItem tag for notification metadata.
@@ -30,7 +33,7 @@ Future<void> main() async {
       androidNotificationChannelName: 'Playback',
       androidNotificationChannelDescription:
           'Playback controls for music played in Muzix.',
-      androidNotificationOngoing: false,
+      androidNotificationOngoing: true,
       androidStopForegroundOnPause: false,
       androidShowNotificationBadge: true,
       // Use the existing app launcher icon; no custom status-bar icon exists yet.
@@ -154,6 +157,28 @@ class _SpotifyShellState extends State<SpotifyShell> {
   @override
   void initState() {
     super.initState();
+    unawaited(
+      MuzixDiagnostics.record(
+        'PLAYER: shared AudioPlayer attached; JustAudioBackground owns media session',
+      ),
+    );
+    _player.playerStateStream.listen((state) {
+      unawaited(
+        MuzixDiagnostics.record(
+          'PLAYER_STATE: playing=${state.playing}, processing=${state.processingState.name}',
+        ),
+      );
+    });
+    _player.sequenceStateStream.listen((state) {
+      final source = state?.currentSource;
+      final tag = source?.tag;
+      unawaited(
+        MuzixDiagnostics.record(
+          'MEDIA_ITEM: hasCurrentSource=${source != null}, '
+          'tagIsMediaItem=${tag is MediaItem}',
+        ),
+      );
+    });
     _audioReady = _initAudio();
     _loadPreferencesAndData();
     _startListeningTracker();
