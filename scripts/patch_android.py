@@ -116,6 +116,10 @@ def patch_manifest() -> None:
             android + "foregroundServiceType": "mediaPlayback",
             android + "stopWithTask": "false",
         })
+    # Keep Android attributes in the canonical android: namespace. Flutter's
+    # embedding detector reads android:name/android:value by namespace URI,
+    # and the manifest should remain conventionally serialized as android:*.
+    ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
     ET.indent(tree, space="    ")
     tree.write(path, encoding="utf-8", xml_declaration=True)
 
