@@ -183,7 +183,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
       (_) {},
       onError: (Object error) async {
         // Try the next queued track after a playback failure. The audio
-        // handler separately publishes the error state to Android.
+        // native media session receives playback state through the player bridge.
         if (!_player.hasNext) return;
         try {
           await _player.seekToNext();
