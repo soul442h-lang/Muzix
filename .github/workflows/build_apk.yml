@@ -93,8 +93,16 @@ jobs:
           if "io.flutter.app." in manifest_text:
               raise SystemExit("Retired Flutter v1 embedding reference remains in AndroidManifest.xml")
 
+          # Preserve the canonical Android namespace prefix. Flutter's embedding
+          # detector checks the serialized manifest's android:name/value attributes.
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
           ET.indent(tree, space="    ")
           tree.write(path, encoding="utf-8", xml_declaration=True)
+
+          serialized = path.read_text(encoding="utf-8")
+          if 'android:name="flutterEmbedding"' not in serialized or 'android:value="2"' not in serialized:
+              raise SystemExit("Flutter embedding v2 marker was not serialized with the android: prefix")
+
           print("Verified Flutter Android embedding v2 marker and removed legacy application class.")
           PY
 
