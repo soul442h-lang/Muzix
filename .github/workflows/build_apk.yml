@@ -103,8 +103,26 @@ jobs:
           mkdir -p build/diagnostics
           cp android/app/src/main/AndroidManifest.xml build/diagnostics/source-AndroidManifest.xml
 
+      - name: Diagnose Android embedding before build
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== Android manifest ==="
+          cat android/app/src/main/AndroidManifest.xml
+          echo "=== Legacy v1 references across generated Android files ==="
+          if grep -RInE 'io\\.flutter\\.app|flutterEmbedding.{0,80}value="[[:space:]]*1' android --include='*.xml' --include='*.kt' --include='*.java' --include='*.gradle' --include='*.kts'; then
+            echo "Legacy Android embedding references found above."
+          else
+            echo "No literal legacy v1 references found in scanned Android files."
+          fi
+          echo "=== Android source file inventory ==="
+          find android/app/src -type f | sort
+
       - name: Build Release APK
-        run: flutter build apk --release --build-number=${{ github.run_number }}
+        shell: bash
+        run: |
+          set -o pipefail
+          flutter build apk --release --build-number=${{ github.run_number }} --verbose 2>&1 | tee build/diagnostics/flutter-build.log
 
       - name: Inspect packaged Android manifest
         shell: bash
