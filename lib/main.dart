@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:just_audio_background/just_audio_background.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +13,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'lyrics_service.dart';
 import 'music_service.dart';
 import 'muzix_diagnostics.dart';
+import 'native_media_session.dart';
 import 'muzix_theme_and_loader.dart';
 import 'muzix_about_screen.dart';
 
@@ -26,32 +26,12 @@ Future<void> main() async {
     'APP: Flutter binding initialized; source version=2.0.1+8',
   );
 
-  // Let just_audio_background create and manage the single media session.
-  // Every queued AudioSource below carries a MediaItem tag for notification metadata.
-  await MuzixDiagnostics.record('APP: JustAudioBackground.init starting');
-  try {
-    await JustAudioBackground.init(
-      androidNotificationChannelId: 'liquid.audio',
-      androidNotificationChannelName: 'Playback',
-      androidNotificationChannelDescription:
-          'Playback controls for music played in Muzix.',
-      androidNotificationOngoing: true,
-      androidStopForegroundOnPause: false,
-      androidShowNotificationBadge: true,
-      androidNotificationIcon: 'drawable/ic_notification',
-      androidNotificationClickStartsActivity: true,
-    );
-    await MuzixDiagnostics.record('APP: JustAudioBackground.init completed');
-  } catch (error) {
-    await MuzixDiagnostics.record(
-      'APP: JustAudioBackground.init FAILED: ${error.runtimeType}',
-    );
-    rethrow;
-  }
-  // Create the only player after JustAudioBackground installs its platform wrapper.
+  // just_audio remains the only audio engine. Android system controls
+  // are owned by the native MediaSession service.
   _sharedPlayer = AudioPlayer(handleInterruptions: true);
+  NativeMediaSession.initialize(_sharedPlayer);
   await MuzixDiagnostics.record(
-    'PLAYER: single AudioPlayer created after background service initialization',
+    'PLAYER: shared just_audio player created; native Android media bridge ready',
   );
   runApp(const MuzixApp());
 }
@@ -171,12 +151,14 @@ class _SpotifyShellState extends State<SpotifyShell> {
   @override
   void initState() {
     super.initState();
+    NativeMediaSession.setCommandHandler(_handleNativeMediaCommand);
     unawaited(
       MuzixDiagnostics.record(
-        'PLAYER: shared AudioPlayer attached; JustAudioBackground owns media session',
+        'PLAYER: shared AudioPlayer attached; native Android media session bridge enabled',
       ),
     );
     _playerSubscriptions.add(_player.playerStateStream.listen((state) {
+      unawaited(_syncNativeMediaSession());
       unawaited(
         MuzixDiagnostics.record(
           'PLAYER_STATE: playing=${state.playing}, processing=${state.processingState.name}',
@@ -184,12 +166,13 @@ class _SpotifyShellState extends State<SpotifyShell> {
       );
     }));
     _playerSubscriptions.add(_player.sequenceStateStream.listen((state) {
+      unawaited(_syncNativeMediaSession());
       final source = state?.currentSource;
       final tag = source?.tag;
       unawaited(
         MuzixDiagnostics.record(
           'MEDIA_ITEM: hasCurrentSource=${source != null}, '
-          'tagIsMediaItem=${tag is MediaItem}',
+          'tagIsMap=${tag is Map}',
         ),
       );
     }));
@@ -260,6 +243,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
     _playerSubscriptions.add(_player.currentIndexStream.listen((idx) {
       if (mounted && idx != null && idx >= 0 && idx < _queue.length) {
+        unawaited(_syncNativeMediaSession());
         setState(() => _currentIndex = idx);
         if (idx != _lastRecordedQueueIndex) {
           _lastRecordedQueueIndex = idx;
@@ -269,6 +253,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     }));
 
     _playerSubscriptions.add(_player.positionStream.listen((pos) {
+      unawaited(_syncNativeMediaSession());
       if (!mounted) return;
       final now = DateTime.now();
       // The position stream updates several times per second. Limit rebuilds
@@ -284,6 +269,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     }));
 
     _playerSubscriptions.add(_player.durationStream.listen((dur) {
+      unawaited(_syncNativeMediaSession());
       if (mounted && dur != null && dur != _duration) {
         setState(() => _duration = dur);
       }
@@ -326,16 +312,56 @@ class _SpotifyShellState extends State<SpotifyShell> {
     await _player.play();
   }
 
-  MediaItem _mediaItemForSong(Song song, {Duration? duration}) => MediaItem(
-        id: song.id,
-        title: song.title,
-        artist: song.artist,
-        album: song.album.isNotEmpty ? song.album : 'Muzix',
-        artUri: song.imageUrl.startsWith('http')
-            ? Uri.tryParse(song.imageUrl)
-            : null,
-        duration: duration,
-      );
+  Map<String, dynamic> _mediaItemForSong(Song song, {Duration? duration}) => {
+        'id': song.id,
+        'title': song.title,
+        'artist': song.artist,
+        'album': song.album.isNotEmpty ? song.album : 'Muzix',
+        'artUri': song.imageUrl.startsWith('http') ? song.imageUrl : null,
+        'durationMs': duration?.inMilliseconds,
+      };
+
+  Future<void> _handleNativeMediaCommand(String action, [int? positionMs]) async {
+    switch (action) {
+      case 'play':
+        await _player.play();
+        break;
+      case 'pause':
+        await _player.pause();
+        break;
+      case 'next':
+        if (_player.hasNext) await _player.seekToNext();
+        break;
+      case 'previous':
+        if (_player.hasPrevious) {
+          await _player.seekToPrevious();
+        } else {
+          await _player.seek(Duration.zero);
+        }
+        break;
+      case 'seek':
+        if (positionMs != null && positionMs >= 0) {
+          await _player.seek(Duration(milliseconds: positionMs));
+        }
+        break;
+    }
+  }
+
+  Future<void> _syncNativeMediaSession() async {
+    if (!Platform.isAndroid || _queue.isEmpty ||
+        _currentIndex < 0 || _currentIndex >= _queue.length) return;
+    final song = _queue[_currentIndex];
+    final duration = _player.duration ?? Duration.zero;
+    await NativeMediaSession.update(
+      title: song.title,
+      artist: song.artist,
+      album: song.album.isNotEmpty ? song.album : 'Muzix',
+      durationMs: duration.inMilliseconds,
+      positionMs: _player.position.inMilliseconds,
+      playing: _player.playing,
+      artworkUri: song.imageUrl.startsWith('http') ? song.imageUrl : null,
+    );
+  }
 
   Future<void> _handleSmoothCrossfade(Duration pos) async {
     final fadeWindowMs = _crossfadeSeconds * 1000;
