@@ -293,7 +293,7 @@ def patch_native_android() -> None:
     """Generate the native MediaSession service and Flutter method-channel host."""
     gradle_files = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
     gradle_text = next((p.read_text(encoding="utf-8") for p in gradle_files if p.exists()), "")
-    match = re.search(r'namespace\s*[= ]\s*["\\']([^"\\']+)["\\']', gradle_text)
+    match = re.search(r"""namespace\s*[= ]\s*["']([^"']+)["']""", gradle_text)
     package_name = match.group(1) if match else "com.muzix.muzix"
     package_path = Path("android/app/src/main/kotlin") / Path(*package_name.split("."))
     package_path.mkdir(parents=True, exist_ok=True)
