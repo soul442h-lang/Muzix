@@ -7,11 +7,13 @@ class NativeMediaSession {
   NativeMediaSession._();
 
   static const MethodChannel _channel = MethodChannel('muzix/native_media');
+  static AudioPlayer? _player;
   static Future<void> Function(String action, [int? positionMs])? _commandHandler;
   static String? _lastPayloadKey;
   static bool _started = false;
 
   static void initialize(AudioPlayer player) {
+    _player = player;
     _channel.setMethodCallHandler((call) async {
       final args = call.arguments;
       final position = args is Map ? args['positionMs'] as int? : null;
