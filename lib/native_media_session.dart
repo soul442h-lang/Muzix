@@ -12,6 +12,24 @@ class NativeMediaSession {
   static String? _lastPayloadKey;
   static bool _started = false;
 
+  static Future<void> setEqualizer({
+    required int audioSessionId,
+    required bool enabled,
+    required List<int> bands,
+  }) async {
+    try {
+      await _channel.invokeMethod<void>('equalizer', {
+        'audioSessionId': audioSessionId,
+        'enabled': enabled,
+        'bands': bands,
+      });
+    } on PlatformException {
+      // Equalizer is optional; playback remains unaffected if unavailable.
+    } on MissingPluginException {
+      // Non-Android platforms do not expose the native equalizer.
+    }
+  }
+
   static void initialize(AudioPlayer player) {
     _player = player;
     _channel.setMethodCallHandler((call) async {
