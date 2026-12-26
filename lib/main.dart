@@ -1449,33 +1449,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
               ],
             ),
             const SizedBox(height: 10),
-            TextField(
-              controller: _searchController,
-              style: const TextStyle(color: Colors.white),
-              textInputAction: TextInputAction.search,
-              onSubmitted: _searchFromHome,
-              decoration: InputDecoration(
-                hintText: 'Search songs, artists...',
-                hintStyle: const TextStyle(color: Colors.white54),
-                prefixIcon: const Icon(Icons.search, color: Colors.white70),
-                suffixIcon: _searchController.text.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: 'Clear search',
-                        icon: const Icon(Icons.close, color: Colors.white70),
-                        onPressed: _clearSearch,
-                      ),
-                filled: true,
-                fillColor: _cardColor,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
+            const SizedBox(height: 12),            SizedBox(
               height: 34,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
@@ -1656,7 +1630,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(12),
                         child: _albumImage(song.imageUrl, 140),
                       ),
                       const SizedBox(height: 8),
@@ -1721,19 +1695,19 @@ class _SpotifyShellState extends State<SpotifyShell> {
             child: TextField(
               controller: _searchController,
               style: const TextStyle(
-                  color: Colors.black, fontWeight: FontWeight.w600),
+                  color: Colors.white, fontWeight: FontWeight.w600),
               textInputAction: TextInputAction.search,
               onChanged: (_) => setState(() { _hasSearched = false; _searchResults = []; }),
               onSubmitted: _performSearch,
               decoration: InputDecoration(
-                hintText: 'Original songs & artists only...',
-                hintStyle: const TextStyle(color: Colors.black54),
+                hintText: 'Songs, artists, or albums',
+                hintStyle: const TextStyle(color: Colors.white54),
                 filled: true,
-                fillColor: Colors.white,
-                prefixIcon: const Icon(Icons.search, color: Colors.black87),
+                fillColor: const Color(0xFF242424),
+                prefixIcon: const Icon(Icons.search, color: Colors.white70),
                 suffixIcon: _searchController.text.isNotEmpty
                     ? IconButton(
-                        icon: const Icon(Icons.clear, color: Colors.black87),
+                        icon: const Icon(Icons.clear, color: Colors.white70),
                         onPressed: _clearSearch,
                       )
                     : null,
@@ -1905,11 +1879,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
                   style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
                 ),
                 const Spacer(),
-                IconButton(
-                  tooltip: 'Downloads',
-                  icon: const Icon(Icons.download_for_offline_outlined),
-                  onPressed: _openDownloadsScreen,
-                ),
                 TextButton.icon(
                   onPressed: _showMuzixWrappedDialog,
                   icon: const Icon(Icons.auto_graph,
@@ -1958,33 +1927,35 @@ class _SpotifyShellState extends State<SpotifyShell> {
               }).toList(),
             ),
           ),
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              gradient: MuzixColors.brandGradient,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+            child: Material(
+              color: _cardColor,
               borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.offline_pin, color: Colors.white, size: 30),
-                const SizedBox(width: 14),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Saved & Offline Music',
-                      style:
-                          TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                    ),
-                    Text(
-                      '${_likedSongIds.length} liked • ${_savedSongs.where((s) => s.isDownloaded).length} offline',
-                      style:
-                          const TextStyle(color: Colors.white, fontSize: 13),
-                    ),
-                  ],
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: _openDownloadsScreen,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.download_for_offline_outlined,
+                          color: MuzixColors.cobaltBlue, size: 20),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text('Downloads',
+                            style: TextStyle(fontWeight: FontWeight.w600)),
+                      ),
+                      Text(
+                        '${_savedSongs.where((song) => song.isDownloaded).length}',
+                        style: const TextStyle(color: Colors.white60),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(Icons.chevron_right, color: Colors.white54),
+                    ],
+                  ),
                 ),
-              ],
+              ),
             ),
           ),
           Padding(
@@ -1992,10 +1963,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
             child: Row(
               children: [
                 const Expanded(child: Text('Your Playlists', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold))),
-                IconButton(
-                  tooltip: 'Import playlist',
-                  icon: const Icon(Icons.playlist_add),
+                TextButton.icon(
                   onPressed: _importPlaylist,
+                  icon: const Icon(Icons.file_download_outlined, size: 18),
+                  label: const Text('Import'),
                 ),
                 TextButton.icon(
                   onPressed: () => _createPlaylist(),
@@ -2493,19 +2464,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
                       ],
                     ),
                   ),
-                  if (_miniShowDownload)
-                    IconButton(
-                      icon: Icon(
-                        downloaded
-                            ? Icons.check_circle
-                            : Icons.download_for_offline_outlined,
-                        color: downloaded
-                            ? MuzixColors.cobaltBlue
-                            : Colors.white70,
-                        size: 20,
-                      ),
-                      onPressed: () => _downloadSong(song),
-                    ),
                   if (_miniShowLike)
                     IconButton(
                       icon: Icon(
@@ -2534,14 +2492,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
                       onPressed: () => _isPlaying
                           ? _player.pause()
                           : _playWithNotificationPermission(),
-                    ),
-                  if (_miniShowNext)
-                    IconButton(
-                      icon: const Icon(Icons.skip_next,
-                          color: Colors.white70, size: 24),
-                      onPressed: () {
-                        if (_player.hasNext) _player.seekToNext();
-                      },
                     ),
                 ],
               ),
