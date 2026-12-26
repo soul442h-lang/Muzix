@@ -2417,7 +2417,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     if (_selectedTab == 2) return 'PLAYING FROM LIBRARY';
     for (final playlist in _playlists) {
       if (_songsInPlaylist(playlist).any((item) => item.id == song.id)) {
-        return 'PLAYING FROM \${playlist['name']}'.toUpperCase();
+        return 'PLAYING FROM ${playlist['name']}'.toUpperCase();
       }
     }
     return 'PLAYING FROM HOME';
@@ -2426,7 +2426,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
   Future<void> _insertQueueSong(Song song, {required bool next}) async {
     if (_queue.any((item) => item.id == song.id)) return;
     final source = _player.audioSource;
-    final insertIndex = next && _currentIndex >= 0 ? (_currentIndex + 1).clamp(0, _queue.length) : _queue.length;
+    final int insertIndex = next && _currentIndex >= 0 ? (_currentIndex + 1).clamp(0, _queue.length).toInt() : _queue.length;
     if (source is ConcatenatingAudioSource) await source.insert(insertIndex, _buildAudioSource(song));
     if (!mounted) return;
     setState(() => _queue.insert(insertIndex, song));
