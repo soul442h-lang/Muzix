@@ -1189,10 +1189,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
       // "REGIONAL" appended to a generic search. This is discovery, not a
       // provider-certified chart ranking.
       final results = await Future.wait([
-        _musicService.searchSongs('Malayalam latest hit songs', limit: 12),
+        _musicService.searchSongs('Top Bollywood Hits', limit: 12),
         _musicService.searchSongs('$preferredArtist Songs', limit: 10),
         _musicService.searchSongs('English Pop Hits', limit: 10),
-        _musicService.searchSongs(timeOfDayQuery, limit: 8),
+        _musicService.fetchRegionalQuickPicks(limit: 8),
       ]);
       if (!mounted) return;
       if (results.every((songs) => songs.isEmpty) && hasCache) {
