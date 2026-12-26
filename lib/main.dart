@@ -106,6 +106,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
   String? _searchError;
   int _searchRequestId = 0;
   Timer? _searchDebounce;
+  Timer? _sleepTimer;
+  final DraggableScrollableController _upNextController = DraggableScrollableController();
 
   // Library & Wrapped Stats
   List<Song> _savedSongs = [];
@@ -149,7 +151,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
       _amoledBlack ? Colors.black : const Color(0xFF121212);
 
   Color get _cardColor =>
-      _amoledBlack ? const Color(0xFF141418) : const Color(0xFF222228);
+      _amoledBlack ? const Color(0xFF141418) : const Color(0xFF1E1E1E);
 
   @override
   void initState() {
@@ -1104,6 +1106,13 @@ class _SpotifyShellState extends State<SpotifyShell> {
     }
   }
 
+  Future<bool> _hasInternetConnection() async {
+    try {
+      final result = await InternetAddress.lookup('saavn.dev').timeout(const Duration(seconds: 4));
+      return result.isNotEmpty && result.first.rawAddress.isNotEmpty;
+    } catch (_) { return false; }
+  }
+
   Future<void> _loadHomeData() async {
     final prefs = _preferences ?? await SharedPreferences.getInstance();
     _preferences = prefs;
@@ -1146,6 +1155,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
     }
 
     try {
+      if (!await _hasInternetConnection()) {
+        if (!mounted) return;
+        setState(() { _homeLoading = false; _homeError = "You're offline"; });
+        return;
+      }
       final likedSongs = _savedSongs
           .where((song) => _likedSongIds.contains(song.id))
           .toList();
@@ -1233,6 +1247,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
     if (query.trim().isEmpty) return;
     final requestId = ++_searchRequestId;
     final cleanQuery = query.trim();
+    if (!await _hasInternetConnection()) {
+      if (!mounted || requestId != _searchRequestId) return;
+      setState(() { _searchLoading = false; _hasSearched = true; _searchResults = []; _searchError = "You're offline"; });
+      return;
+    }
     _searchHistory.removeWhere((entry) => entry.toLowerCase() == cleanQuery.toLowerCase());
     _searchHistory.insert(0, cleanQuery);
     if (_searchHistory.length > 12) _searchHistory = _searchHistory.take(12).toList();
@@ -1379,6 +1398,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
   @override
   void dispose() {
     _statsTimer?.cancel();
+    _searchDebounce?.cancel();
+    _sleepTimer?.cancel();
+    _upNextController.dispose();
     unawaited(_persistPlaybackSession());
     for (final subscription in _playerSubscriptions) {
       unawaited(subscription.cancel());
@@ -1402,7 +1424,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
               _buildLibraryTab(),
             ],
           ),
-          if (_currentSong != null)
+          if (_currentSong != null && MediaQuery.viewInsetsOf(context).bottom == 0)
             Positioned(
               left: 8,
               right: 8,
@@ -1456,7 +1478,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     final chips = ['All', 'Music', 'Trending', 'Pop'];
     // Keep year-stamped search noise out of the compact Home quick grid.
     final cleanTrendingSongs = _trendingSongs
-        .where((song) => !RegExp(r'\\b20\\d{2}\\b').hasMatch(song.title))
+        .where((song) => !RegExp(r'\b20\d{2}\b').hasMatch(song.title))
         .toList();
     final likedAndRecent = <Song>[
       ..._savedSongs.where((song) => _likedSongIds.contains(song.id)),
@@ -1517,8 +1539,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            const SizedBox(height: 12),            SizedBox(
+            const SizedBox(height: 12),
+            SizedBox(
               height: 34,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
@@ -1830,7 +1852,12 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                   Text(_searchError ?? 'No songs found. Try another search.',
                                       textAlign: TextAlign.center,
                                       style: const TextStyle(color: Colors.white70)),
-                                  if (_searchError != null) ...[
+                                  if (_searchError == "You're offline") ...[
+                                    const SizedBox(height: 12),
+                                    OutlinedButton.icon(onPressed: () => _performSearch(_searchController.text), icon: const Icon(Icons.refresh), label: const Text('Retry')),
+                                    TextButton.icon(onPressed: _openDownloadsScreen, icon: const Icon(Icons.download_for_offline_outlined), label: const Text('Go to Downloads')),
+                                  ],
+                                  if (_searchError != null && _searchError != "You're offline") ...[
                                     const SizedBox(height: 12),
                                     ElevatedButton.icon(
                                       onPressed: () => _performSearch(_searchController.text),
@@ -1906,6 +1933,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
     return ListView(
       padding: const EdgeInsets.only(bottom: 98),
       children: [
+        if (_searchHistory.isNotEmpty && query.isEmpty)
+          Align(alignment: Alignment.centerRight, child: TextButton(
+            onPressed: () async { setState(() => _searchHistory.clear()); final prefs = await SharedPreferences.getInstance(); await prefs.remove('muzix_search_history_v1'); },
+            child: const Text('Clear history'),
+          )),
         if (history.isNotEmpty)
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -2319,33 +2351,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
               _saveSetting('miniDense', v);
             },
           ),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.warmAmber,
-            title: const Text('Show Download Button on Mini-Player'),
-            value: _miniShowDownload,
-            onChanged: (v) {
-              setState(() => _miniShowDownload = v);
-              _saveSetting('miniShowDownload', v);
-            },
-          ),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.warmAmber,
-            title: const Text('Show Heart Button on Mini-Player'),
-            value: _miniShowLike,
-            onChanged: (v) {
-              setState(() => _miniShowLike = v);
-              _saveSetting('miniShowLike', v);
-            },
-          ),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.warmAmber,
-            title: const Text('Show Next Button on Mini-Player'),
-            value: _miniShowNext,
-            onChanged: (v) {
-              setState(() => _miniShowNext = v);
-              _saveSetting('miniShowNext', v);
-            },
-          ),
           _sectionHeader('Playback Diagnostics'),
           ListTile(
             leading: const Icon(Icons.bug_report_outlined, color: MuzixColors.warmAmber),
@@ -2403,6 +2408,60 @@ class _SpotifyShellState extends State<SpotifyShell> {
           color: MuzixColors.cobaltBlue,
         ),
       ),
+    );
+  }
+
+  String _playbackContextLabel(Song song, bool downloaded) {
+    if (downloaded) return 'PLAYING FROM DOWNLOADS';
+    if (_selectedTab == 1) return 'PLAYING FROM SEARCH';
+    if (_selectedTab == 2) return 'PLAYING FROM LIBRARY';
+    for (final playlist in _playlists) {
+      if (_songsInPlaylist(playlist).any((item) => item.id == song.id)) {
+        return 'PLAYING FROM \${playlist['name']}'.toUpperCase();
+      }
+    }
+    return 'PLAYING FROM HOME';
+  }
+
+  Future<void> _insertQueueSong(Song song, {required bool next}) async {
+    if (_queue.any((item) => item.id == song.id)) return;
+    final source = _player.audioSource;
+    final insertIndex = next && _currentIndex >= 0 ? (_currentIndex + 1).clamp(0, _queue.length) : _queue.length;
+    if (source is ConcatenatingAudioSource) await source.insert(insertIndex, _buildAudioSource(song));
+    if (!mounted) return;
+    setState(() => _queue.insert(insertIndex, song));
+    await _persistPlaybackSession();
+  }
+
+  Future<void> _setSleepTimer() async {
+    final minutes = await showModalBottomSheet<int>(
+      context: context, backgroundColor: _cardColor,
+      builder: (sheetContext) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const ListTile(title: Text('Sleep timer')),
+        for (final value in [15, 30, 45, 60]) ListTile(title: Text('$value minutes'), onTap: () => Navigator.pop(sheetContext, value)),
+        ListTile(title: const Text('Cancel sleep timer'), onTap: () => Navigator.pop(sheetContext, 0)),
+      ])),
+    );
+    if (minutes == null) return;
+    _sleepTimer?.cancel();
+    if (minutes > 0) _sleepTimer = Timer(Duration(minutes: minutes), () { if (mounted) _player.pause(); });
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(minutes == 0 ? 'Sleep timer cancelled' : 'Sleep timer set for $minutes minutes')));
+  }
+
+  Future<void> _showTrackActions(Song song) async {
+    final downloaded = _getLocalPath(song.id) != null || song.isDownloaded;
+    await showModalBottomSheet<void>(
+      context: context, backgroundColor: _cardColor,
+      builder: (sheetContext) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(leading: _songArtwork(song, 44), title: Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis), subtitle: Text(song.artist, maxLines: 1, overflow: TextOverflow.ellipsis)),
+        ListTile(leading: Icon(downloaded ? Icons.delete_outline : Icons.download_for_offline_outlined), title: Text(downloaded ? 'Remove Download' : 'Download'), onTap: () async { Navigator.pop(sheetContext); if (downloaded) await _deleteDownloadedSong(song); else await _downloadSong(song); }),
+        ListTile(leading: const Icon(Icons.play_arrow), title: const Text('Play Next'), onTap: () { Navigator.pop(sheetContext); _insertQueueSong(song, next: true); }),
+        ListTile(leading: const Icon(Icons.queue_music), title: const Text('Add to Queue'), onTap: () { Navigator.pop(sheetContext); _insertQueueSong(song, next: false); }),
+        ListTile(leading: const Icon(Icons.playlist_add), title: const Text('Add to Playlist'), onTap: () { Navigator.pop(sheetContext); _addSongToPlaylist(song); }),
+        ListTile(leading: const Icon(Icons.person_outline), title: const Text('Go to Artist'), onTap: () { Navigator.pop(sheetContext); _searchController.text = song.artist; setState(() => _selectedTab = 1); _performSearch(song.artist); }),
+        ListTile(leading: const Icon(Icons.timer_outlined), title: const Text('Sleep Timer'), onTap: () { Navigator.pop(sheetContext); _setSleepTimer(); }),
+        const SizedBox(height: 8),
+      ])),
     );
   }
 
@@ -2468,23 +2527,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
             ),
             onPressed: () => _toggleLike(song),
           ),
-          PopupMenuButton<String>(
-            tooltip: 'More options',
-            icon: const Icon(Icons.more_vert, color: Colors.white60, size: 21),
-            onSelected: (value) {
-              if (value == 'playlist') _addSongToPlaylist(song);
-              if (value == 'download') _downloadSong(song);
-              if (value == 'remove_download') _deleteDownloadedSong(song);
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: downloaded ? 'remove_download' : 'download',
-                child: Row(children: [
-                  Icon(downloaded ? Icons.delete_outline : Icons.download_for_offline_outlined),
-                  const SizedBox(width: 10),
-                  Text(downloaded ? 'Remove Download' : 'Download'),
-                ]),
-              ),
+          IconButton(tooltip: 'More options', icon: const Icon(Icons.more_vert, color: Colors.white60, size: 21), onPressed: () => _showTrackActions(song)),
               const PopupMenuItem(
                 value: 'playlist',
                 child: Row(children: [Icon(Icons.playlist_add), SizedBox(width: 10), Text('Add to playlist')]),
@@ -2505,9 +2548,14 @@ class _SpotifyShellState extends State<SpotifyShell> {
         : 0.0;
     return GestureDetector(
       onTap: _openFullPlayerSheet,
+      onHorizontalDragEnd: (details) async {
+        final velocity = details.primaryVelocity ?? 0;
+        if (velocity < -250 && _player.hasNext) await _player.seekToNext();
+        else if (velocity > 250 && _player.hasPrevious) await _player.seekToPrevious();
+      },
       child: Container(
         decoration: BoxDecoration(
-          color: const Color(0xFF1C1C22),
+          color: const Color(0xFF1E1E1E),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: MuzixColors.cobaltBlue.withValues(alpha: 0.35),
@@ -2636,6 +2684,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
   Widget _buildUpNextPanel() {
     return DraggableScrollableSheet(
+      controller: _upNextController,
       initialChildSize: 0.16,
       minChildSize: 0.16,
       maxChildSize: 1.0,
@@ -2653,13 +2702,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
           child: Column(
             children: [
               const SizedBox(height: 10),
-              Container(
-                width: 42,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white38,
-                  borderRadius: BorderRadius.circular(8),
-                ),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () { final target = _upNextController.size < 0.4 ? 1.0 : 0.16; _upNextController.animateTo(target, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic); },
+                child: Container(width: 42, height: 4, decoration: BoxDecoration(color: Colors.white38, borderRadius: BorderRadius.circular(8))),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 12, 18, 10),
@@ -2801,6 +2847,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: false,
+      enableDrag: false,
       backgroundColor: Colors.transparent,
       builder: (context) {
         return StatefulBuilder(
@@ -2832,8 +2880,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 }
 
                 return Container(
-                  height: MediaQuery.of(context).size.height * 0.94,
-                  padding: const EdgeInsets.fromLTRB(24, 18, 24, 44),
+                  height: MediaQuery.of(context).size.height,
+                  padding: EdgeInsets.fromLTRB(24, MediaQuery.of(context).viewPadding.top + 8, 24, MediaQuery.of(context).viewPadding.bottom + 12),
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
@@ -2844,8 +2892,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                         Color(0xFF0A0A0E),
                       ],
                     ),
-                    borderRadius:
-                        BorderRadius.vertical(top: Radius.circular(22)),
+                    borderRadius: BorderRadius.zero,
                   ),
                   child: Stack(
                     children: [
@@ -2865,7 +2912,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                             onPressed: () => Navigator.pop(context),
                           ),
                           Text(
-                            isDownloaded ? 'PLAYING OFFLINE' : 'NOW PLAYING',
+                            _playbackContextLabel(song, isDownloaded),
                             style: const TextStyle(
                               fontSize: 12,
                               letterSpacing: 1.8,
@@ -2884,6 +2931,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                 ),
                                 onPressed: () => setModalState(
                                     () => showLyricsView = !showLyricsView),
+                              ),
+                              IconButton(
+                                tooltip: 'Track actions',
+                                icon: const Icon(Icons.more_vert, color: Colors.white),
+                                onPressed: () => _showTrackActions(song),
                               ),
                               IconButton(
                                 icon: Icon(
