@@ -514,12 +514,14 @@ class _SpotifyShellState extends State<SpotifyShell> {
       });
     }
 
+    // Start Home loading while the saved playback session is being restored.
+    // The feed loader paints its cached result immediately when available.
+    unawaited(_loadHomeData());
     await _audioReady;
     if (!mounted) return;
     if (_loadLastSessionOnStart) {
       await _restorePlaybackSession(prefs);
     }
-    await _loadHomeData();
   }
 
   Future<void> _persistPlaylists() async {
@@ -919,9 +921,50 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   Future<void> _loadHomeData() async {
+    // Show the last successful Home feed immediately instead of making users
+    // wait for all three network searches on every cold start.
+    final prefs = _preferences ?? await SharedPreferences.getInstance();
+    var hasCachedFeed = false;
+    final cachedFeed = prefs.getString('home_feed_cache_v1');
+    if (cachedFeed != null && cachedFeed.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(cachedFeed);
+        if (decoded is Map) {
+          List<Song> readSongs(String key) {
+            final raw = decoded[key];
+            if (raw is! List) return [];
+            return raw
+                .whereType<Map>()
+                .map((item) => Song.fromSavedJson(
+                    Map<String, dynamic>.from(item)))
+                .where((song) => song.id.isNotEmpty)
+                .toList();
+          }
+
+          final cachedTrending = readSongs('trending');
+          final cachedMadeForYou = readSongs('madeForYou');
+          final cachedChillMix = readSongs('chillMix');
+          hasCachedFeed = cachedTrending.isNotEmpty ||
+              cachedMadeForYou.isNotEmpty ||
+              cachedChillMix.isNotEmpty;
+          if (hasCachedFeed && mounted) {
+            setState(() {
+              _trendingSongs = cachedTrending;
+              _madeForYou = cachedMadeForYou;
+              _chillMix = cachedChillMix;
+              _homeLoading = false;
+              _homeError = null;
+            });
+          }
+        }
+      } catch (_) {
+        // Ignore an invalid cache and fetch a fresh Home feed.
+      }
+    }
+
     if (mounted) {
       setState(() {
-        _homeLoading = true;
+        _homeLoading = !hasCachedFeed;
         _homeError = null;
       });
     }
@@ -938,14 +981,28 @@ class _SpotifyShellState extends State<SpotifyShell> {
         _chillMix = results[2];
         _homeLoading = false;
         _homeError = results.every((songs) => songs.isEmpty)
-            ? 'Music is temporarily unavailable. Check your connection and try again.'
+            ? (hasCachedFeed
+                ? null
+                : 'Music is temporarily unavailable. Check your connection and try again.')
             : null;
       });
+      if (results.any((songs) => songs.isNotEmpty)) {
+        await prefs.setString(
+          'home_feed_cache_v1',
+          jsonEncode({
+            'trending': results[0].map((song) => song.toJson()).toList(),
+            'madeForYou': results[1].map((song) => song.toJson()).toList(),
+            'chillMix': results[2].map((song) => song.toJson()).toList(),
+          }),
+        );
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _homeLoading = false;
-        _homeError = 'Could not load your music. Please try again.';
+        _homeError = hasCachedFeed
+            ? null
+            : 'Could not load your music. Please try again.';
       });
       await MuzixDiagnostics.record(
         'HOME: feed loading failed (${error.runtimeType})',
@@ -1598,9 +1655,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
   // ==================== TAB 3: LIBRARY + MUZIX WRAPPED CARD ====================
   Widget _buildLibraryTab() {
-    final displayedList = _libraryFilter == 'Downloaded'
-        ? _savedSongs.where((s) => s.isDownloaded).toList()
-        : _savedSongs;
+    final displayedList = _savedSongs;
 
     return SafeArea(
       child: Column(
@@ -1638,34 +1693,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     onPressed: () => _playFromList(displayedList, 0),
                   ),
               ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            child: Row(
-              children: ['All', 'Downloaded'].map((filter) {
-                final selected = _libraryFilter == filter;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: GestureDetector(
-                    onTap: () => setState(() => _libraryFilter = filter),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 7),
-                      decoration: BoxDecoration(
-                        gradient: selected ? MuzixColors.pillGradient : null,
-                        color: selected ? null : _cardColor,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Text(
-                        filter,
-                        style: const TextStyle(
-                            color: Colors.white, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
             ),
           ),
           Container(
@@ -2790,11 +2817,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 ),
                     DraggableScrollableSheet(
                       controller: queueSheetController,
-                      initialChildSize: 0.43,
+                      initialChildSize: 0.13,
                       minChildSize: 0.13,
                       maxChildSize: 0.82,
                       snap: true,
-                      snapSizes: const [0.43, 0.82],
+                      snapSizes: const [0.13, 0.82],
                       builder: (sheetContext, scrollController) => ClipRRect(
                         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
                         child: BackdropFilter(
