@@ -438,6 +438,7 @@ class MusicService {
         duration: song.durationSec > 0
             ? Duration(seconds: song.durationSec)
             : null,
+        artworkUrl: song.imageUrl,
       ),
     );
     return deduplicateSearchTracks<Song>(
@@ -450,6 +451,7 @@ class MusicService {
         duration: song.durationSec > 0
             ? Duration(seconds: song.durationSec)
             : null,
+        artworkUrl: song.imageUrl,
       ),
     ).take(limit).toList();
   }
