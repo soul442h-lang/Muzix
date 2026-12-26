@@ -99,6 +99,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
   // Search State
   List<Song> _searchResults = [];
+  List<String> _searchHistory = [];
   bool _searchLoading = false;
   bool _hasSearched = false;
   String? _searchError;
@@ -457,6 +458,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
         await prefs.remove('muzix_custom_playlists_v1');
       }
     }
+
+    _searchHistory = prefs.getStringList('muzix_search_history_v1') ?? [];
 
     final rawSaved = prefs.getStringList('saved_songs_v2') ?? [];
     final storedLikedIds = prefs.getStringList('liked_song_ids_v1');
@@ -995,6 +998,12 @@ class _SpotifyShellState extends State<SpotifyShell> {
   Future<void> _performSearch(String query) async {
     if (query.trim().isEmpty) return;
     final requestId = ++_searchRequestId;
+    final cleanQuery = query.trim();
+    _searchHistory.removeWhere((entry) => entry.toLowerCase() == cleanQuery.toLowerCase());
+    _searchHistory.insert(0, cleanQuery);
+    if (_searchHistory.length > 12) _searchHistory = _searchHistory.take(12).toList();
+    unawaited(SharedPreferences.getInstance().then((prefs) =>
+        prefs.setStringList('muzix_search_history_v1', _searchHistory)));
     setState(() {
       _searchLoading = true;
       _hasSearched = true;
@@ -1517,7 +1526,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
               style: const TextStyle(
                   color: Colors.black, fontWeight: FontWeight.w600),
               textInputAction: TextInputAction.search,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => setState(() { _hasSearched = false; _searchResults = []; }),
               onSubmitted: _performSearch,
               decoration: InputDecoration(
                 hintText: 'Original songs & artists only...',
@@ -1544,7 +1553,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 ? const Center(
                     child: MuzixLoader(size: 68, label: 'Finding original tracks...'),
                   )
-                : _searchResults.isNotEmpty
+                : _searchController.text.trim().isNotEmpty && !_hasSearched
+                    ? _buildSearchSuggestions()
+                    : _searchResults.isNotEmpty
                     ? ListView.builder(
                         padding: const EdgeInsets.only(bottom: 98),
                         itemCount: _searchResults.length,
@@ -1615,6 +1626,66 @@ class _SpotifyShellState extends State<SpotifyShell> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildSearchSuggestions() {
+    final query = _searchController.text.trim().toLowerCase();
+    final history = _searchHistory
+        .where((entry) => entry.toLowerCase().contains(query))
+        .take(6)
+        .toList();
+    final recentTracks = _lastSessionSongs
+        .where((song) =>
+            song.title.toLowerCase().contains(query) ||
+            song.artist.toLowerCase().contains(query))
+        .take(5)
+        .toList();
+    final hasSuggestions = history.isNotEmpty || recentTracks.isNotEmpty;
+    if (!hasSuggestions) {
+      return const Center(
+        child: Text('Search for a song or artist.',
+            style: TextStyle(color: Colors.white54)),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 98),
+      children: [
+        if (history.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Text('RECENT SEARCHES',
+                style: TextStyle(color: Colors.white54, fontSize: 11,
+                    fontWeight: FontWeight.bold, letterSpacing: 1)),
+          ),
+        ...history.map((entry) => ListTile(
+              dense: true,
+              leading: const Icon(Icons.history, color: Colors.white54),
+              title: Text(entry, maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
+              onTap: () {
+                _searchController.text = entry;
+                _performSearch(entry);
+              },
+            )),
+        if (recentTracks.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Text('FROM YOUR RECENT MUSIC',
+                style: TextStyle(color: Colors.white54, fontSize: 11,
+                    fontWeight: FontWeight.bold, letterSpacing: 1)),
+          ),
+        ...recentTracks.map((song) => ListTile(
+              dense: true,
+              leading: _songArtwork(song, 40),
+              title: Text(song.title, maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
+              subtitle: Text(song.artist, maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
+              onTap: () => _playFromList(_lastSessionSongs,
+                  _lastSessionSongs.indexWhere((item) => item.id == song.id)),
+            )),
+      ],
     );
   }
 
