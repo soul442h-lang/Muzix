@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:just_audio/just_audio.dart';
 
 class MuzixColors {
   static const Color cobaltBlue = Color(0xFF2979FF);
@@ -198,6 +200,7 @@ class MuzixIntroScreen extends StatefulWidget {
 class _MuzixIntroScreenState extends State<MuzixIntroScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  late final AudioPlayer _splashPlayer;
   late final Animation<double> _drawProgress;
   late final Animation<double> _scaleAnimation;
   late final Animation<double> _glowOpacity;
@@ -210,6 +213,7 @@ class _MuzixIntroScreenState extends State<MuzixIntroScreen>
       vsync: this,
       duration: const Duration(milliseconds: 2400),
     );
+    _splashPlayer = AudioPlayer();
 
     _drawProgress = CurvedAnimation(
       parent: _controller,
@@ -263,8 +267,23 @@ class _MuzixIntroScreenState extends State<MuzixIntroScreen>
     ]).animate(_controller);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _controller.forward().then((_) {
-        if (!mounted) return;
+      _startIntro();
+    });
+  }
+
+  Future<void> _startIntro() async {
+    try {
+      await _splashPlayer.setAsset(
+        'assets/muzix_splash_audio_2p4s_fadeout_200ms.mp3',
+      );
+    } catch (_) {
+      // If audio loading fails, the original splash animation still runs.
+    }
+    if (!mounted) return;
+    unawaited(_splashPlayer.play());
+    _controller.forward().then((_) async {
+      await _splashPlayer.stop();
+      if (!mounted) return;
         Navigator.of(context).pushReplacement(
           PageRouteBuilder(
             transitionDuration: const Duration(milliseconds: 420),
@@ -282,6 +301,7 @@ class _MuzixIntroScreenState extends State<MuzixIntroScreen>
   @override
   void dispose() {
     _controller.dispose();
+    unawaited(_splashPlayer.dispose());
     super.dispose();
   }
 
