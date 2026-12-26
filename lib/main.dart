@@ -1039,33 +1039,84 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   Future<void> _loadHomeData() async {
+    final prefs = _preferences ?? await SharedPreferences.getInstance();
+    _preferences = prefs;
+
+    List<Song> decodeCached(String key) {
+      final raw = prefs.getStringList(key) ?? [];
+      final songs = <Song>[];
+      for (final item in raw) {
+        try {
+          final decoded = jsonDecode(item);
+          if (decoded is Map) {
+            songs.add(Song.fromSavedJson(Map<String, dynamic>.from(decoded)));
+          }
+        } catch (_) {
+          // Ignore one malformed cached item and keep the remaining shelf.
+        }
+      }
+      return songs;
+    }
+
+    final cachedTrending = decodeCached('muzix_home_trending_v1');
+    final cachedMadeForYou = decodeCached('muzix_home_personal_v1');
+    final cachedChill = decodeCached('muzix_home_pop_v1');
+    final hasCache = cachedTrending.isNotEmpty ||
+        cachedMadeForYou.isNotEmpty || cachedChill.isNotEmpty;
+
     if (mounted) {
       setState(() {
-        _homeLoading = true;
+        if (hasCache) {
+          _trendingSongs = cachedTrending;
+          _madeForYou = cachedMadeForYou;
+          _chillMix = cachedChill;
+        }
+        _homeLoading = !hasCache;
         _homeError = null;
       });
     }
+
     try {
+      final recentArtist = _lastSessionSongs.isNotEmpty
+          ? _lastSessionSongs.first.artist.trim()
+          : '';
+      final personalQuery = recentArtist.isNotEmpty
+          ? '$recentArtist Songs'
+          : 'Arijit Singh Songs';
       final results = await Future.wait([
         _musicService.searchSongs('Top Bollywood Hits 2026', limit: 12),
-        _musicService.searchSongs('Arijit Singh Songs', limit: 10),
+        _musicService.searchSongs(personalQuery, limit: 10),
         _musicService.searchSongs('English Pop Hits', limit: 10),
       ]);
       if (!mounted) return;
+      if (results.every((songs) => songs.isEmpty) && hasCache) {
+        setState(() {
+          _homeLoading = false;
+          _homeError = null;
+        });
+        return;
+      }
       setState(() {
-        _trendingSongs = results[0];
-        _madeForYou = results[1];
-        _chillMix = results[2];
+        if (results[0].isNotEmpty) _trendingSongs = results[0];
+        if (results[1].isNotEmpty) _madeForYou = results[1];
+        if (results[2].isNotEmpty) _chillMix = results[2];
         _homeLoading = false;
-        _homeError = results.every((songs) => songs.isEmpty)
+        _homeError = (_trendingSongs.isEmpty &&
+                _madeForYou.isEmpty && _chillMix.isEmpty)
             ? 'Music is temporarily unavailable. Check your connection and try again.'
             : null;
       });
+      await prefs.setStringList('muzix_home_trending_v1',
+          _trendingSongs.map((song) => jsonEncode(song.toJson())).toList());
+      await prefs.setStringList('muzix_home_personal_v1',
+          _madeForYou.map((song) => jsonEncode(song.toJson())).toList());
+      await prefs.setStringList('muzix_home_pop_v1',
+          _chillMix.map((song) => jsonEncode(song.toJson())).toList());
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _homeLoading = false;
-        _homeError = 'Could not load your music. Please try again.';
+        _homeError = hasCache ? null : 'Could not load your music. Please try again.';
       });
       await MuzixDiagnostics.record(
         'HOME: feed loading failed (${error.runtimeType})',
