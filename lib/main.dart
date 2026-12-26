@@ -94,6 +94,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
   List<Song> _trendingSongs = [];
   List<Song> _madeForYou = [];
   List<Song> _chillMix = [];
+  List<Song> _quickPicks = [];
   bool _homeLoading = true;
   String? _homeError;
 
@@ -1061,8 +1062,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
     final cachedTrending = decodeCached('muzix_home_trending_v1');
     final cachedMadeForYou = decodeCached('muzix_home_personal_v1');
     final cachedChill = decodeCached('muzix_home_pop_v1');
+    final cachedQuickPicks = decodeCached('muzix_home_quick_picks_v1');
     final hasCache = cachedTrending.isNotEmpty ||
-        cachedMadeForYou.isNotEmpty || cachedChill.isNotEmpty;
+        cachedMadeForYou.isNotEmpty || cachedChill.isNotEmpty ||
+        cachedQuickPicks.isNotEmpty;
 
     if (mounted) {
       setState(() {
@@ -1070,6 +1073,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
           _trendingSongs = cachedTrending;
           _madeForYou = cachedMadeForYou;
           _chillMix = cachedChill;
+          _quickPicks = cachedQuickPicks;
         }
         _homeLoading = !hasCache;
         _homeError = null;
@@ -1077,16 +1081,31 @@ class _SpotifyShellState extends State<SpotifyShell> {
     }
 
     try {
-      final recentArtist = _lastSessionSongs.isNotEmpty
-          ? _lastSessionSongs.first.artist.trim()
-          : '';
-      final personalQuery = recentArtist.isNotEmpty
-          ? '$recentArtist Songs'
-          : 'Arijit Singh Songs';
+      final likedSongs = _savedSongs
+          .where((song) => _likedSongIds.contains(song.id))
+          .toList();
+      final preferredArtist = _artistPlayCounts.entries.isNotEmpty
+          ? _artistPlayCounts.entries
+              .reduce((a, b) => a.value >= b.value ? a : b)
+              .key
+          : (likedSongs.isNotEmpty
+              ? likedSongs.first.artist.split(',').first.trim()
+              : (_lastSessionSongs.isNotEmpty
+                  ? _lastSessionSongs.first.artist.split(',').first.trim()
+                  : 'Arijit Singh'));
+      final hour = DateTime.now().hour;
+      final timeOfDayQuery = hour >= 5 && hour < 11
+          ? 'easy morning music'
+          : (hour >= 11 && hour < 17
+              ? 'feel good pop hits'
+              : (hour >= 17 && hour < 22
+                  ? 'popular regional songs'
+                  : 'late night chill songs'));
       final results = await Future.wait([
         _musicService.searchSongs('Top Bollywood Hits 2026', limit: 12),
-        _musicService.searchSongs(personalQuery, limit: 10),
+        _musicService.searchSongs('$preferredArtist Songs', limit: 10),
         _musicService.searchSongs('English Pop Hits', limit: 10),
+        _musicService.searchSongs(timeOfDayQuery, limit: 8),
       ]);
       if (!mounted) return;
       if (results.every((songs) => songs.isEmpty) && hasCache) {
@@ -1100,9 +1119,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
         if (results[0].isNotEmpty) _trendingSongs = results[0];
         if (results[1].isNotEmpty) _madeForYou = results[1];
         if (results[2].isNotEmpty) _chillMix = results[2];
+        if (results[3].isNotEmpty) _quickPicks = results[3];
         _homeLoading = false;
         _homeError = (_trendingSongs.isEmpty &&
-                _madeForYou.isEmpty && _chillMix.isEmpty)
+                _madeForYou.isEmpty && _chillMix.isEmpty &&
+                _quickPicks.isEmpty)
             ? 'Music is temporarily unavailable. Check your connection and try again.'
             : null;
       });
@@ -1112,6 +1133,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
           _madeForYou.map((song) => jsonEncode(song.toJson())).toList());
       await prefs.setStringList('muzix_home_pop_v1',
           _chillMix.map((song) => jsonEncode(song.toJson())).toList());
+      await prefs.setStringList('muzix_home_quick_picks_v1',
+          _quickPicks.map((song) => jsonEncode(song.toJson())).toList());
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -1361,6 +1384,13 @@ class _SpotifyShellState extends State<SpotifyShell> {
   // ==================== TAB 1: SPOTIFY HOME + LAST SESSION ====================
   Widget _buildHomeTab() {
     final chips = ['All', 'Music', 'Trending', 'Pop'];
+    final likedAndRecent = <Song>[
+      ..._savedSongs.where((song) => _likedSongIds.contains(song.id)),
+      ..._lastSessionSongs,
+    ];
+    final seenLikedRecent = <String>{};
+    final likedRecentUnique =
+        likedAndRecent.where((song) => seenLikedRecent.add(song.id)).toList();
     return SafeArea(
       child: RefreshIndicator(
         color: MuzixColors.crimsonRed,
@@ -1499,6 +1529,12 @@ class _SpotifyShellState extends State<SpotifyShell> {
                         icon: const Icon(Icons.refresh),
                         label: const Text('RETRY'),
                       ),
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: _openDownloadsScreen,
+                        icon: const Icon(Icons.download_for_offline_outlined),
+                        label: const Text('GO TO DOWNLOADS'),
+                      ),
                     ],
                   ),
                 ),
@@ -1563,14 +1599,18 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 ),
                 const SizedBox(height: 22),
               ],
+              if (_quickPicks.isNotEmpty)
+                _buildHorizontalShelf('Quick Picks', _quickPicks),
               if (_lastSessionSongs.isNotEmpty)
                 _buildHorizontalShelf('Last Session', _lastSessionSongs),
+              if (likedRecentUnique.isNotEmpty)
+                _buildHorizontalShelf('Based on Liked & Recent Sessions', likedRecentUnique),
               if (_selectedChip == 'All' || _selectedChip == 'Trending')
-                _buildHorizontalShelf('Trending Now', _trendingSongs),
+                _buildHorizontalShelf('Trending (Regional)', _trendingSongs),
               if (_selectedChip == 'All' || _selectedChip == 'Music')
                 _buildHorizontalShelf('Made For You', _madeForYou),
               if (_selectedChip == 'All' || _selectedChip == 'Pop')
-                _buildHorizontalShelf('Global Pop Hits', _chillMix),
+                _buildHorizontalShelf('Global Charts', _chillMix),
             ],
           ],
         ),
