@@ -57,6 +57,64 @@ void main() {
     });
   });
 
+  group('official artwork ranking signal', () {
+    test('uses artwork URL only as a weak secondary signal', () {
+      final tracks = [
+        const SearchTrackCandidate(
+          id: 'plain',
+          title: 'Example Song',
+          artist: 'Example Artist',
+          duration: Duration(seconds: 200),
+        ),
+        const SearchTrackCandidate(
+          id: 'cover',
+          title: 'Example Song',
+          artist: 'Example Artist',
+          duration: Duration(seconds: 200),
+          artworkUrl: 'https://cdn.example.com/album-cover-500x500.jpg',
+        ),
+        const SearchTrackCandidate(
+          id: 'compilation',
+          title: 'Example Song',
+          artist: 'Example Artist',
+          duration: Duration(seconds: 200),
+          artworkUrl: 'https://cdn.example.com/compilation-playlist-banner.jpg',
+        ),
+      ];
+
+      final ranked = rankOfficialTracksFirst<SearchTrackCandidate>(
+        tracks,
+        query: 'Example Song',
+        extract: (track) => track,
+      );
+
+      expect(ranked.first.id, 'cover');
+      expect(ranked.last.id, 'compilation');
+      // Missing artwork is retained and is not treated as proof of a cover.
+      expect(ranked.map((track) => track.id), contains('plain'));
+    });
+  });
+
+  group('Song saved artwork metadata', () {
+    test('round-trips offline artwork path', () {
+      final song = Song(
+        id: 'offline-1',
+        title: 'Offline Track',
+        artist: 'Test Artist',
+        album: 'Test Album',
+        imageUrl: 'https://example.com/cover.jpg',
+        streamUrl: 'https://example.com/audio.m4a',
+        localPath: '/music/offline.m4a',
+        artworkLocalPath: '/music/offline-artwork.jpg',
+      );
+
+      final restored = Song.fromSavedJson(song.toJson());
+
+      expect(restored.localPath, '/music/offline.m4a');
+      expect(restored.artworkLocalPath, '/music/offline-artwork.jpg');
+    });
+  });
+
   group('deduplicateSearchTracks', () {
     test('removes duplicate IDs and exact title/artist duplicates only', () {
       final tracks = [
