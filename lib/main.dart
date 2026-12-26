@@ -523,6 +523,91 @@ class _SpotifyShellState extends State<SpotifyShell> {
     await _loadHomeData();
   }
 
+  Future<void> _sharePlaylist(Map<String, dynamic> playlist) async {
+    final exportData = jsonEncode({
+      'format': 'muzix-playlist-v1',
+      'playlist': {
+        'name': playlist['name'],
+        'songs': _songsInPlaylist(playlist).map((song) => song.toJson()).toList(),
+      },
+    });
+    await Share.share(
+      exportData,
+      subject: 'Muzix playlist: ${playlist['name']}',
+    );
+  }
+
+  Future<void> _importPlaylist() async {
+    final controller = TextEditingController();
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: _cardColor,
+        title: const Text('Import playlist'),
+        content: TextField(
+          controller: controller,
+          minLines: 4,
+          maxLines: 8,
+          decoration: const InputDecoration(
+            hintText: 'Paste a Muzix playlist share text or JSON here',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('CANCEL'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: const Text('IMPORT'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (raw == null || raw.trim().isEmpty || !mounted) return;
+    try {
+      final decoded = jsonDecode(raw.trim());
+      if (decoded is! Map || decoded['format'] != 'muzix-playlist-v1' ||
+          decoded['playlist'] is! Map) {
+        throw const FormatException('Unsupported playlist format');
+      }
+      final source = Map<String, dynamic>.from(decoded['playlist'] as Map);
+      final name = source['name']?.toString().trim() ?? '';
+      final rawSongs = source['songs'];
+      if (name.isEmpty || rawSongs is! List) {
+        throw const FormatException('Playlist is missing its name or songs');
+      }
+      final songs = <Map<String, dynamic>>[];
+      for (final entry in rawSongs) {
+        if (entry is Map) {
+          final song = Song.fromSavedJson(Map<String, dynamic>.from(entry));
+          if (song.id.isNotEmpty) songs.add(song.toJson());
+        }
+      }
+      if (songs.isEmpty) throw const FormatException('No valid songs were found');
+      setState(() {
+        _playlists.insert(0, {
+          'id': DateTime.now().microsecondsSinceEpoch.toString(),
+          'name': name,
+          'songs': songs,
+        });
+      });
+      await _persistPlaylists();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Imported "$name" with ${songs.length} songs')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not import this playlist. Check the shared text and try again.')),
+        );
+      }
+    }
+  }
+
   Future<void> _persistPlaylists() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('muzix_custom_playlists_v1', jsonEncode(_playlists));
@@ -682,7 +767,15 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     leading: const Icon(Icons.queue_music, color: MuzixColors.cobaltBlue, size: 30),
                     title: Text(current['name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
                     subtitle: Text('${songs.length} songs'),
-                    trailing: PopupMenuButton<String>(
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Share playlist',
+                          icon: const Icon(Icons.share_outlined),
+                          onPressed: () => _sharePlaylist(current),
+                        ),
+                        PopupMenuButton<String>(
                       onSelected: (value) {
                         if (value == 'delete') {
                           Navigator.pop(sheetContext);
@@ -690,6 +783,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
                         }
                       },
                       itemBuilder: (_) => const [PopupMenuItem(value: 'delete', child: Text('Delete playlist'))],
+                        ),
+                      ],
                     ),
                   ),
                   const Divider(height: 1),
@@ -1795,6 +1890,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
             child: Row(
               children: [
                 const Expanded(child: Text('Your Playlists', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold))),
+                IconButton(
+                  tooltip: 'Import playlist',
+                  icon: const Icon(Icons.playlist_add),
+                  onPressed: _importPlaylist,
+                ),
                 TextButton.icon(
                   onPressed: () => _createPlaylist(),
                   icon: const Icon(Icons.add, size: 18),
