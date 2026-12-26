@@ -807,12 +807,19 @@ class _SpotifyShellState extends State<SpotifyShell> {
       final file = File(path);
       if (await file.exists()) await file.delete();
     }
+    final artworkPath = song.artworkLocalPath;
+    if (artworkPath != null && artworkPath.isNotEmpty) {
+      final artworkFile = File(artworkPath);
+      if (await artworkFile.exists()) await artworkFile.delete();
+    }
+    song.artworkLocalPath = null;
     if (!mounted) return;
     final idx = _savedSongs.indexWhere((s) => s.id == song.id);
     setState(() {
       song.localPath = null;
       if (idx != -1) {
         _savedSongs[idx].localPath = null;
+        _savedSongs[idx].artworkLocalPath = null;
         if (!_likedSongIds.contains(song.id)) {
           _savedSongs.removeAt(idx);
         }
@@ -872,10 +879,27 @@ class _SpotifyShellState extends State<SpotifyShell> {
       await tempFile.rename(filePath);
 
       song.localPath = filePath;
+      // Keep queue artwork available when the device is offline.
+      if (song.imageUrl.isNotEmpty) {
+        try {
+          final artworkResponse = await client
+              .get(Uri.parse(song.imageUrl))
+              .timeout(const Duration(seconds: 12));
+          if (artworkResponse.statusCode == 200 &&
+              artworkResponse.bodyBytes.isNotEmpty) {
+            final artworkFile = File('${dir.path}/muzix_${safeId}_artwork');
+            await artworkFile.writeAsBytes(artworkResponse.bodyBytes, flush: true);
+            song.artworkLocalPath = artworkFile.path;
+          }
+        } catch (_) {
+          // Audio download remains successful if artwork cannot be fetched.
+        }
+      }
       final existingIdx = _savedSongs.indexWhere((saved) => saved.id == song.id);
       void updateSavedSong() {
         if (existingIdx >= 0) {
           _savedSongs[existingIdx].localPath = filePath;
+          _savedSongs[existingIdx].artworkLocalPath = song.artworkLocalPath;
         } else {
           _savedSongs.insert(0, song);
         }
@@ -2064,7 +2088,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     return ListTile(
       leading: ClipRRect(
         borderRadius: BorderRadius.circular(6),
-        child: _albumImage(song.imageUrl, 50),
+        child: _songArtwork(song, 50),
       ),
       title: Text(
         song.title,
@@ -2312,11 +2336,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
       barrierColor: Colors.black54,
       builder: (sheetContext) {
         return DraggableScrollableSheet(
-          initialChildSize: 0.30,
-          minChildSize: 0.22,
+          initialChildSize: 0.17,
+          minChildSize: 0.16,
           maxChildSize: 0.55,
           snap: true,
-          snapSizes: const [0.30, 0.55],
+          snapSizes: const [0.16, 0.55],
           builder: (sheetContext, scrollController) {
             return Container(
               decoration: BoxDecoration(
@@ -2359,7 +2383,12 @@ class _SpotifyShellState extends State<SpotifyShell> {
                   ),
                   const Divider(height: 1, color: Colors.white12),
                   Expanded(
-                    child: _queue.isEmpty
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        if (constraints.maxHeight < 72) {
+                          return const SizedBox.shrink();
+                        }
+                        return _queue.isEmpty
                         ? const Center(child: Text('Your queue is empty.'))
                         : ReorderableListView.builder(
                             scrollController: scrollController,
@@ -2457,6 +2486,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
                               );
                             },
                           ),
+                      },
+                    ),
                   ),
                 ],
               ),
@@ -2887,6 +2918,20 @@ class _SpotifyShellState extends State<SpotifyShell> {
         );
       },
     );
+  }
+
+  Widget _songArtwork(Song song, double size) {
+    final localArtwork = song.artworkLocalPath;
+    if (localArtwork != null && localArtwork.isNotEmpty) {
+      return Image.file(
+        File(localArtwork),
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => _albumImage('', size),
+      );
+    }
+    return _albumImage(song.imageUrl, size);
   }
 
   Widget _albumImage(String url, double size) {
