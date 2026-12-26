@@ -2606,7 +2606,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
             ),
             border: Border.all(color: Colors.white10),
           ),
-          child: Column(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Column(
             children: [
               const SizedBox(height: 10),
               Container(
@@ -2740,6 +2743,26 @@ class _SpotifyShellState extends State<SpotifyShell> {
                           );
                         },
                       ),
+              ),
+            ],
+                ),
+              ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          _cardColor.withValues(alpha: 0.0),
+                          _cardColor.withValues(alpha: 0.88),
+                        ],
+                        stops: const [0.0, 1.0],
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
