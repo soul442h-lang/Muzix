@@ -540,29 +540,87 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
   Future<void> _importPlaylist() async {
     final controller = TextEditingController();
-    final raw = await showDialog<String>(
+    final raw = await showModalBottomSheet<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: _cardColor,
-        title: const Text('Import playlist'),
-        content: TextField(
-          controller: controller,
-          minLines: 4,
-          maxLines: 8,
-          decoration: const InputDecoration(
-            hintText: 'Paste a Muzix playlist share text or JSON here',
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
+        ),
+        child: Container(
+          decoration: BoxDecoration(
+            color: _cardColor,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 42, height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white38,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                const Text('Import playlist',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                const Text(
+                  'Paste the playlist link from Spotify, YouTube Music, or other music sources.',
+                  style: TextStyle(color: Colors.white70, height: 1.4),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: controller,
+                  minLines: 1,
+                  maxLines: 3,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: InputDecoration(
+                    hintText: 'Paste playlist link here',
+                    hintStyle: const TextStyle(color: Colors.white38),
+                    filled: true,
+                    fillColor: const Color(0xFF121212),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    TextButton.icon(
+                      onPressed: () async {
+                        final data = await Clipboard.getData(Clipboard.kTextPlain);
+                        if (data?.text != null) controller.text = data!.text!;
+                      },
+                      icon: const Icon(Icons.content_paste),
+                      label: const Text('Paste'),
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: () => Navigator.pop(sheetContext),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(sheetContext, controller.text),
+                      child: const Text('Import'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('CANCEL'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text),
-            child: const Text('IMPORT'),
-          ),
-        ],
       ),
     );
     controller.dispose();
@@ -571,7 +629,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
       final decoded = jsonDecode(raw.trim());
       if (decoded is! Map || decoded['format'] != 'muzix-playlist-v1' ||
           decoded['playlist'] is! Map) {
-        throw const FormatException('Unsupported playlist format');
+        throw const FormatException(
+          'This playlist provider link cannot be imported yet. Muzix share data is supported.',
+        );
       }
       final source = Map<String, dynamic>.from(decoded['playlist'] as Map);
       final name = source['name']?.toString().trim() ?? '';
@@ -600,10 +660,14 @@ class _SpotifyShellState extends State<SpotifyShell> {
           SnackBar(content: Text('Imported "$name" with ${songs.length} songs')),
         );
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not import this playlist. Check the shared text and try again.')),
+          SnackBar(
+            content: Text(error is FormatException
+                ? error.message
+                : 'Could not import this playlist. Please try again.'),
+          ),
         );
       }
     }
@@ -3111,7 +3175,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
         ),
       );
     }
-    int activeIdx = 0;
+    // Do not highlight a lyric before its timestamp (including silence at 00:00).
+    int activeIdx = -1;
     for (int i = 0; i < data.syncedLines.length; i++) {
       if (pos >= data.syncedLines[i].timestamp) {
         activeIdx = i;
