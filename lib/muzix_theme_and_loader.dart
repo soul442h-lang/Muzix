@@ -280,21 +280,23 @@ class _MuzixIntroScreenState extends State<MuzixIntroScreen>
       // If audio loading fails, the original splash animation still runs.
     }
     if (!mounted) return;
+
+    // Start the independent intro player and the unchanged 2.4-second
+    // animation together. The intro player is never connected to MediaSession.
     unawaited(_splashPlayer.play());
     _controller.forward().then((_) async {
       await _splashPlayer.stop();
       if (!mounted) return;
-        Navigator.of(context).pushReplacement(
-          PageRouteBuilder(
-            transitionDuration: const Duration(milliseconds: 420),
-            pageBuilder: (_, __, ___) => widget.nextScreen,
-            transitionsBuilder: (_, anim, __, child) => FadeTransition(
-              opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
-              child: child,
-            ),
+      Navigator.of(context).pushReplacement(
+        PageRouteBuilder(
+          transitionDuration: const Duration(milliseconds: 420),
+          pageBuilder: (_, __, ___) => widget.nextScreen,
+          transitionsBuilder: (_, anim, __, child) => FadeTransition(
+            opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
+            child: child,
           ),
-        );
-      });
+        ),
+      );
     });
   }
 
