@@ -2876,7 +2876,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                             else
                                               Icon(Icons.graphic_eq_rounded, color: queueAccent, size: 22),
                                             const SizedBox(width: 5),
-                                            const Icon(Icons.drag_handle, color: Colors.white70),
+                                            ReorderableDragStartListener(index: index, child: const Icon(Icons.drag_handle, color: Colors.white70)),
                                           ]),
                                           onTap: () async {
                                             await _player.seek(Duration.zero, index: index);
