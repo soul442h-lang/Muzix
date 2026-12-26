@@ -724,9 +724,13 @@ class _SpotifyShellState extends State<SpotifyShell> {
     );
     controller.dispose();
     if (name == null || name.trim().isEmpty || !mounted) return;
+    final normalizedName = name.trim().replaceAll(RegExp(r'\\s+'), ' ')
+        .split(' ')
+        .map((word) => word.isEmpty ? word : '${word[0].toUpperCase()}${word.substring(1).toLowerCase()}')
+        .join(' ');
     final playlist = <String, dynamic>{
       'id': DateTime.now().microsecondsSinceEpoch.toString(),
-      'name': name.trim(),
+      'name': normalizedName,
       'songs': <Map<String, dynamic>>[],
     };
     if (addSong != null) playlist['songs'] = [addSong.toJson()];
@@ -2108,17 +2112,43 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     borderRadius: BorderRadius.circular(10),
                     onTap: () => _openPlaylist(playlist),
                     child: Container(
-                      width: 150,
-                      padding: const EdgeInsets.all(12),
+                      width: 178,
+                      padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(color: _cardColor, borderRadius: BorderRadius.circular(10)),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
+                      child: Row(
                         children: [
-                          const Icon(Icons.queue_music, color: MuzixColors.cobaltBlue),
-                          const SizedBox(height: 5),
-                          Text(playlist['name'].toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-                          Text('${_songsInPlaylist(playlist).length} songs', style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                          SizedBox(
+                            width: 58,
+                            height: 58,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(7),
+                              child: Builder(builder: (_) {
+                                final tracks = _songsInPlaylist(playlist).take(4).toList();
+                                return tracks.isEmpty
+                                    ? Container(color: const Color(0xFF292929), child: const Icon(Icons.queue_music, color: Colors.white54))
+                                    : GridView.count(
+                                        physics: const NeverScrollableScrollPhysics(),
+                                        padding: EdgeInsets.zero,
+                                        crossAxisCount: 2,
+                                        children: List.generate(4, (i) => i < tracks.length
+                                            ? _songArtwork(tracks[i], 29)
+                                            : Container(color: const Color(0xFF292929), child: const Icon(Icons.music_note, size: 12, color: Colors.white30))),
+                                      );
+                              }),
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(playlist['name'].toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                const SizedBox(height: 4),
+                                Text('${_songsInPlaylist(playlist).length} songs', style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                              ],
+                            ),
+                          ),
                         ],
                       ),
                     ),
