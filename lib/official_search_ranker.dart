@@ -35,6 +35,7 @@ class SearchTrackCandidate {
   final String artist;
   final String? channelOrLabel;
   final Duration? duration;
+  final String? artworkUrl;
 
   const SearchTrackCandidate({
     required this.id,
@@ -42,6 +43,7 @@ class SearchTrackCandidate {
     required this.artist,
     this.channelOrLabel,
     this.duration,
+    this.artworkUrl,
   });
 }
 
@@ -82,6 +84,7 @@ List<T> rankOfficialTracksFirst<T>(
     final title = track.title.toLowerCase();
     final artist = track.artist.toLowerCase();
     final channel = (track.channelOrLabel ?? '').toLowerCase();
+    final artwork = (track.artworkUrl ?? '').toLowerCase();
     final combined = '$title $artist $channel';
 
     int score = 0;
@@ -112,6 +115,20 @@ List<T> rankOfficialTracksFirst<T>(
         if (combined.contains(kw)) {
           score -= 35;
         }
+      }
+    }
+
+    // Artwork is only a secondary clue: prefer standard release-cover
+    // assets and avoid obvious compilation/playlist thumbnails. Never reject
+    // a track solely because artwork is missing or has an unfamiliar URL.
+    if (artwork.isNotEmpty) {
+      if (artwork.contains('500x500') || artwork.contains('large') ||
+          artwork.contains('album') || artwork.contains('cover')) {
+        score += 3;
+      }
+      if (artwork.contains('playlist') || artwork.contains('compilation') ||
+          artwork.contains('mix') || artwork.contains('banner')) {
+        score -= 5;
       }
     }
 
