@@ -1140,7 +1140,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
             Positioned(
               left: 8,
               right: 8,
-              bottom: 6,
+              bottom: MediaQuery.of(context).viewPadding.bottom + 12,
               child: _buildFloatingMiniPlayer(),
             ),
         ],
@@ -2308,109 +2308,157 @@ class _SpotifyShellState extends State<SpotifyShell> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: _cardColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black54,
       builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (sheetContext, setSheetState) {
-            return SafeArea(
-              child: SizedBox(
-                height: MediaQuery.of(sheetContext).size.height * 0.72,
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 18, 12, 10),
-                      child: Row(
-                        children: [
-                          const Expanded(
-                            child: Text('Playing Queue',
-                                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                          ),
-                          Text('${_queue.length} tracks',
-                              style: const TextStyle(color: Colors.white60)),
-                          IconButton(
-                            tooltip: 'Close queue',
-                            onPressed: () => Navigator.pop(sheetContext),
-                            icon: const Icon(Icons.close),
-                          ),
-                        ],
-                      ),
+        return DraggableScrollableSheet(
+          initialChildSize: 0.30,
+          minChildSize: 0.22,
+          maxChildSize: 0.55,
+          snap: true,
+          snapSizes: const [0.30, 0.55],
+          builder: (sheetContext, scrollController) {
+            return Container(
+              decoration: BoxDecoration(
+                color: _cardColor,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(24),
+                ),
+                border: Border.all(color: Colors.white10),
+              ),
+              child: Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 42,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white38,
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                    const Divider(height: 1, color: Colors.white12),
-                    Expanded(
-                      child: _queue.isEmpty
-                          ? const Center(child: Text('Your queue is empty.'))
-                          : ReorderableListView.builder(
-                              padding: const EdgeInsets.only(bottom: 20),
-                              itemCount: _queue.length,
-                              onReorder: (oldIndex, newIndex) async {
-                                if (newIndex > oldIndex) newIndex--;
-                                if (oldIndex == newIndex) return;
-                                final source = _player.audioSource;
-                                if (source is ConcatenatingAudioSource) {
-                                  await source.move(oldIndex, newIndex);
-                                }
-                                setState(() {
-                                  final moved = _queue.removeAt(oldIndex);
-                                  _queue.insert(newIndex, moved);
-                                  _currentIndex = _player.currentIndex ?? _currentIndex;
-                                });
-                                await _persistPlaybackSession();
-                                setSheetState(() {});
-                              },
-                              itemBuilder: (context, index) {
-                                final song = _queue[index];
-                                final isCurrent = index == _currentIndex;
-                                return ListTile(
-                                  key: ValueKey('queue-${song.id}-$index'),
-                                  leading: Icon(
-                                    isCurrent ? Icons.equalizer : Icons.music_note,
-                                    color: isCurrent ? MuzixColors.warmAmber : Colors.white54,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 18, 10),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Up Next',
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${_queue.length} tracks',
+                          style: const TextStyle(color: Colors.white60),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1, color: Colors.white12),
+                  Expanded(
+                    child: _queue.isEmpty
+                        ? const Center(child: Text('Your queue is empty.'))
+                        : ReorderableListView.builder(
+                            scrollController: scrollController,
+                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+                            itemCount: _queue.length,
+                            onReorder: (oldIndex, newIndex) async {
+                              if (newIndex > oldIndex) newIndex--;
+                              if (oldIndex == newIndex) return;
+                              final source = _player.audioSource;
+                              if (source is ConcatenatingAudioSource) {
+                                await source.move(oldIndex, newIndex);
+                              }
+                              if (!mounted) return;
+                              setState(() {
+                                final moved = _queue.removeAt(oldIndex);
+                                _queue.insert(newIndex, moved);
+                                _currentIndex = _player.currentIndex ?? _currentIndex;
+                              });
+                              await _persistPlaybackSession();
+                            },
+                            itemBuilder: (context, index) {
+                              final song = _queue[index];
+                              final isCurrent = index == _currentIndex;
+                              return ListTile(
+                                key: ValueKey('up-next-${song.id}-$index'),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                leading: ClipRRect(
+                                  borderRadius: BorderRadius.circular(9),
+                                  child: _albumImage(song.imageUrl, 50),
+                                ),
+                                title: Text(
+                                  song.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: isCurrent
+                                        ? FontWeight.bold
+                                        : FontWeight.w500,
+                                    color: isCurrent
+                                        ? MuzixColors.cobaltBlue
+                                        : Colors.white,
                                   ),
-                                  title: Text(song.title,
-                                      maxLines: 1, overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
-                                        color: isCurrent ? MuzixColors.warmAmber : Colors.white,
-                                      )),
-                                  subtitle: Text(song.artist,
-                                      maxLines: 1, overflow: TextOverflow.ellipsis),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                ),
+                                subtitle: Text(
+                                  song.artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white60),
+                                ),
+                                trailing: SizedBox(
+                                  width: 76,
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
                                     children: [
-                                      if (!isCurrent)
-                                        IconButton(
-                                          tooltip: 'Remove from queue',
-                                          icon: const Icon(Icons.close, size: 19),
-                                          onPressed: () async {
-                                            final source = _player.audioSource;
-                                            if (source is ConcatenatingAudioSource) {
-                                              await source.removeAt(index);
-                                            }
-                                            setState(() {
-                                              _queue.removeAt(index);
-                                              _currentIndex = _player.currentIndex ?? _currentIndex;
-                                            });
-                                            await _persistPlaybackSession();
-                                            setSheetState(() {});
-                                          },
+                                      if (isCurrent)
+                                        SizedBox(
+                                          width: 28,
+                                          child: MuzixBeatVisualizer(
+                                            isPlaying: _isPlaying,
+                                            height: 22,
+                                            barCount: 4,
+                                          ),
+                                        )
+                                      else if (_isLiked(song))
+                                        const Icon(
+                                          Icons.favorite,
+                                          color: MuzixColors.crimsonRed,
+                                          size: 19,
+                                        )
+                                      else
+                                        const SizedBox(width: 20),
+                                      ReorderableDragStartListener(
+                                        index: index,
+                                        child: const Padding(
+                                          padding: EdgeInsets.only(left: 8),
+                                          child: Icon(
+                                            Icons.drag_handle,
+                                            color: Colors.white38,
+                                          ),
                                         ),
-                                      const Icon(Icons.drag_handle, color: Colors.white38),
+                                      ),
                                     ],
                                   ),
-                                  onTap: () async {
-                                    await _player.seek(Duration.zero, index: index);
-                                    await _playWithNotificationPermission();
-                                    if (sheetContext.mounted) Navigator.pop(sheetContext);
-                                  },
-                                );
-                              },
-                            ),
-                    ),
-                  ],
-                ),
+                                ),
+                                onTap: () async {
+                                  await _player.seek(Duration.zero, index: index);
+                                  await _playWithNotificationPermission();
+                                  if (sheetContext.mounted) {
+                                    Navigator.pop(sheetContext);
+                                  }
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
               ),
             );
           },
