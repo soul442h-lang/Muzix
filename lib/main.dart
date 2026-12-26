@@ -105,6 +105,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
   bool _hasSearched = false;
   String? _searchError;
   int _searchRequestId = 0;
+  Timer? _searchDebounce;
 
   // Library & Wrapped Stats
   List<Song> _savedSongs = [];
@@ -1761,7 +1762,22 @@ class _SpotifyShellState extends State<SpotifyShell> {
               style: const TextStyle(
                   color: Colors.white, fontWeight: FontWeight.w600),
               textInputAction: TextInputAction.search,
-              onChanged: (_) => setState(() { _hasSearched = false; _searchResults = []; }),
+              onChanged: (value) {
+                _searchDebounce?.cancel();
+                setState(() {
+                  _hasSearched = false;
+                  _searchResults = [];
+                  _searchError = null;
+                });
+                final query = value.trim();
+                if (query.length >= 2) {
+                  _searchDebounce = Timer(const Duration(milliseconds: 450), () {
+                    if (mounted && _searchController.text.trim() == query) {
+                      _performSearch(query);
+                    }
+                  });
+                }
+              },
               onSubmitted: _performSearch,
               decoration: InputDecoration(
                 hintText: 'Songs, artists, or albums',
@@ -1788,7 +1804,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 ? const Center(
                     child: MuzixLoader(size: 68, label: 'Finding original tracks...'),
                   )
-                : _searchController.text.trim().isNotEmpty && !_hasSearched
+                : !_hasSearched
                     ? _buildSearchSuggestions()
                     : _searchResults.isNotEmpty
                     ? ListView.builder(
