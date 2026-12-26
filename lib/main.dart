@@ -2491,7 +2491,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                 },
                               );
                             },
-                          ),
+                          );
                       },
                     ),
                   ),
