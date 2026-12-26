@@ -1505,21 +1505,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
           children: [
             Row(
               children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: const BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: MuzixColors.brandGradient,
-                  ),
-                  child: const Center(
-                    child: Text(
-                      'M',
-                      style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          color: Colors.white,
-                          fontSize: 16),
-                    ),
+                SizedBox(
+                  width: 34,
+                  height: 34,
+                  child: CustomPaint(
+                    painter: WatercolorClefPainter(progress: 1, glow: 0, compact: true),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1899,16 +1889,41 @@ class _SpotifyShellState extends State<SpotifyShell> {
                             child: Container(
                               padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
-                                color: Color(g['color'] as int),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                g['title'] as String,
-                                style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.white,
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    Color(g['color'] as int).withValues(alpha: 0.78),
+                                    Color.lerp(Color(g['color'] as int), const Color(0xFF121212), 0.42)!,
+                                  ],
                                 ),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Stack(
+                                children: [
+                                  Align(
+                                    alignment: Alignment.bottomRight,
+                                    child: Transform.rotate(
+                                      angle: -0.22,
+                                      child: Icon(
+                                        Icons.graphic_eq_rounded,
+                                        size: 58,
+                                        color: Colors.white.withValues(alpha: 0.20),
+                                      ),
+                                    ),
+                                  ),
+                                  Align(
+                                    alignment: Alignment.topLeft,
+                                    child: Text(
+                                      g['title'] as String,
+                                      style: const TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           );
