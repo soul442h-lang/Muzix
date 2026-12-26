@@ -107,6 +107,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
   int _searchRequestId = 0;
   Timer? _searchDebounce;
   Timer? _sleepTimer;
+  final ScrollController _lyricsScrollController = ScrollController();
   final DraggableScrollableController _upNextController = DraggableScrollableController();
 
   // Library & Wrapped Stats
@@ -1400,6 +1401,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     _statsTimer?.cancel();
     _searchDebounce?.cancel();
     _sleepTimer?.cancel();
+    _lyricsScrollController.dispose();
     _upNextController.dispose();
     unawaited(_persistPlaybackSession());
     for (final subscription in _playerSubscriptions) {
@@ -3254,7 +3256,26 @@ class _SpotifyShellState extends State<SpotifyShell> {
         break;
       }
     }
-    return ListView.builder(
+    final lyricScrollController = _lyricsScrollController;
+    if (activeIdx >= 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (lyricScrollController.hasClients) {
+          final target = (activeIdx * 62.0).clamp(0.0, lyricScrollController.position.maxScrollExtent);
+          lyricScrollController.animateTo(target, duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
+        }
+      });
+    }
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Colors.transparent, Colors.white, Colors.white, Colors.transparent],
+        stops: [0.0, 0.12, 0.88, 1.0],
+      ).createShader(bounds),
+      child: ListView.builder(
+      controller: lyricScrollController,
+      padding: const EdgeInsets.symmetric(vertical: 36),
       itemCount: data.syncedLines.length,
       itemBuilder: (context, index) {
         final line = data.syncedLines[index];
@@ -3275,6 +3296,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
           ),
         );
       },
+      ),
     );
   }
 
