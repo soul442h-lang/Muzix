@@ -2515,11 +2515,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
                           Row(
                             children: [
                               IconButton(
-                                tooltip: 'Playing queue',
-                                icon: const Icon(Icons.queue_music_outlined),
-                                onPressed: _showQueueManager,
-                              ),
-                              IconButton(
                                 icon: Icon(
                                   Icons.lyrics_outlined,
                                   color: showLyricsView
@@ -2867,8 +2862,20 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                           title: Text(queuedSong.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: active ? queueAccent : Colors.white, fontWeight: active ? FontWeight.w800 : FontWeight.w600)),
                                           subtitle: Text(queuedSong.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
                                           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                                            Icon(active ? Icons.graphic_eq_rounded : Icons.favorite_border, color: active ? queueAccent : Colors.white70, size: 21),
-                                            const SizedBox(width: 9),
+                                            if (!active)
+                                              IconButton(
+                                                tooltip: 'Like song',
+                                                visualDensity: VisualDensity.compact,
+                                                icon: Icon(_isLiked(queuedSong) ? Icons.favorite : Icons.favorite_border,
+                                                  color: _isLiked(queuedSong) ? MuzixColors.crimsonRed : Colors.white70, size: 20),
+                                                onPressed: () async {
+                                                  await _toggleLike(queuedSong);
+                                                  setModalState(() {});
+                                                },
+                                              )
+                                            else
+                                              Icon(Icons.graphic_eq_rounded, color: queueAccent, size: 22),
+                                            const SizedBox(width: 5),
                                             const Icon(Icons.drag_handle, color: Colors.white70),
                                           ]),
                                           onTap: () async {
