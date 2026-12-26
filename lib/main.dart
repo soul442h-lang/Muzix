@@ -3093,14 +3093,19 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   Widget _songArtwork(Song song, double size) {
-    final localArtwork = song.artworkLocalPath;
+    final savedSong = _savedSongs.cast<Song?>().firstWhere(
+          (saved) => saved?.id == song.id,
+          orElse: () => null,
+        );
+    final localArtwork = song.artworkLocalPath ??
+        savedSong?.artworkLocalPath;
     if (localArtwork != null && localArtwork.isNotEmpty) {
       return Image.file(
         File(localArtwork),
         width: size,
         height: size,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => _albumImage('', size),
+        errorBuilder: (_, __, ___) => _albumImage(song.imageUrl, size),
       );
     }
     return _albumImage(song.imageUrl, size);
