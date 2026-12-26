@@ -15,6 +15,7 @@ class Song {
   final int durationSec;
   final int playCount;
   String? localPath;
+  String? artworkLocalPath;
 
   Song({
     required this.id,
@@ -27,6 +28,7 @@ class Song {
     this.durationSec = 0,
     this.playCount = 0,
     this.localPath,
+    this.artworkLocalPath,
   });
 
   bool get isDownloaded => localPath != null && localPath!.isNotEmpty;
@@ -48,6 +50,7 @@ class Song {
         'durationSec': durationSec,
         'playCount': playCount,
         'localPath': localPath,
+        'artworkLocalPath': artworkLocalPath,
       };
 
   factory Song.fromSavedJson(Map<String, dynamic> json) => Song(
@@ -61,6 +64,7 @@ class Song {
         durationSec: _toInt(json['durationSec']),
         playCount: _toInt(json['playCount']),
         localPath: json['localPath']?.toString(),
+        artworkLocalPath: json['artworkLocalPath']?.toString(),
       );
 
   factory Song.fromApiJson(Map<String, dynamic> json) {
