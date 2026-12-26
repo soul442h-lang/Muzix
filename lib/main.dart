@@ -1454,6 +1454,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
   // ==================== TAB 1: SPOTIFY HOME + LAST SESSION ====================
   Widget _buildHomeTab() {
     final chips = ['All', 'Music', 'Trending', 'Pop'];
+    // Keep year-stamped search noise out of the compact Home quick grid.
+    final cleanTrendingSongs = _trendingSongs
+        .where((song) => !RegExp(r'\\b20\\d{2}\\b').hasMatch(song.title))
+        .toList();
     final likedAndRecent = <Song>[
       ..._savedSongs.where((song) => _likedSongIds.contains(song.id)),
       ..._lastSessionSongs,
@@ -1590,11 +1594,11 @@ class _SpotifyShellState extends State<SpotifyShell> {
                 ),
               )
             else ...[
-              if (_trendingSongs.isNotEmpty) ...[
+              if (cleanTrendingSongs.isNotEmpty) ...[
                 GridView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  itemCount: _trendingSongs.take(6).length,
+                  itemCount: cleanTrendingSongs.take(6).length,
                   gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 2,
                     mainAxisSpacing: 8,
@@ -1602,10 +1606,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     childAspectRatio: 3.1,
                   ),
                   itemBuilder: (context, index) {
-                    final song = _trendingSongs[index];
+                    final song = cleanTrendingSongs[index];
                     final isCurrent = _currentSong?.id == song.id;
                     return InkWell(
-                      onTap: () => _playFromList(_trendingSongs, index),
+                      onTap: () => _playFromList(cleanTrendingSongs, index),
                       borderRadius: BorderRadius.circular(6),
                       child: Container(
                         decoration: BoxDecoration(
