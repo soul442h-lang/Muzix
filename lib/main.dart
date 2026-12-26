@@ -179,6 +179,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
       );
     }));
     _audioReady = _initAudio();
+    // Begin Home feed/cache loading immediately; do not wait for playback
+    // restoration or the rest of the saved-library migration.
+    unawaited(_loadHomeData());
     unawaited(_loadPreferencesAndData());
     _startListeningTracker();
     _playerSubscriptions.add(_player.playbackEventStream.listen(
@@ -2506,7 +2509,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
                   child: Stack(children: [
                     Container(
                   height: MediaQuery.of(context).size.height * 0.94,
-                  padding: const EdgeInsets.fromLTRB(24, 18, 24, 28),
+                  // Reserve extra space at the bottom so the playback controls
+                  // sit above the collapsed Up Next handle, as in the reference.
+                  padding: const EdgeInsets.fromLTRB(24, 18, 24, 76),
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
