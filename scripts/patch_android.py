@@ -564,14 +564,16 @@ import android.media.audiofx.Equalizer
 
 object MuzixEqualizer {
     @Volatile private var effect: Equalizer? = null
+    @Volatile private var attachedSessionId: Int = 0
 
     @Synchronized
     fun apply(audioSessionId: Int, enabled: Boolean, levels: List<Int>): Boolean {
         if (audioSessionId <= 0) return false
         val current = effect
-        if (current == null || current.audioSession != audioSessionId) {
+        if (current == null || attachedSessionId != audioSessionId) {
             try { current?.release() } catch (_: Exception) {}
             effect = Equalizer(0, audioSessionId)
+            attachedSessionId = audioSessionId
         }
         val eq = effect ?: return false
         val range = eq.bandLevelRange
