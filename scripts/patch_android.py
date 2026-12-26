@@ -411,9 +411,26 @@ class MuzixMediaSessionService : Service() {
             ACTION_PREVIOUS -> send("previous")
             ACTION_UPDATE -> readUpdate(intent)
         }
+        if (intent?.action == ACTION_UPDATE && !playing) {
+            updateSession()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         startForeground(NOTIFICATION_ID, buildNotification())
         updateSession()
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep an actively playing session alive after the app is swiped away.
+        // A paused session has no reason to retain the foreground service.
+        if (!playing) {
+            session?.isActive = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun readUpdate(intent: Intent) {
