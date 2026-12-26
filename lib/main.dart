@@ -2345,11 +2345,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
       ),
       subtitle: Row(
         children: [
-          if (downloaded) ...[
-            const Icon(Icons.download_done_rounded,
-                size: 14, color: MuzixColors.cobaltBlue),
-            const SizedBox(width: 4),
-          ],
           Expanded(
             child: Text(
               song.artist,
@@ -2358,36 +2353,29 @@ class _SpotifyShellState extends State<SpotifyShell> {
               style: const TextStyle(color: Colors.white60, fontSize: 12),
             ),
           ),
-        ],
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (downloading)
+          if (downloading) ...[
+            const SizedBox(width: 6),
             SizedBox(
-              width: 24,
-              height: 24,
+              width: 16,
+              height: 16,
               child: CircularProgressIndicator(
-                strokeWidth: 2.5,
+                strokeWidth: 2,
                 value: (_downloadProgress[song.id] ?? -1) < 0
                     ? null
                     : _downloadProgress[song.id],
                 color: MuzixColors.cobaltBlue,
               ),
-            )
-          else
-            IconButton(
-              icon: Icon(
-                downloaded
-                    ? Icons.check_circle
-                    : Icons.download_for_offline_outlined,
-                color: downloaded ? MuzixColors.cobaltBlue : Colors.white54,
-                size: 22,
-              ),
-              onPressed: () => downloaded
-                  ? _deleteDownloadedSong(song)
-                  : _downloadSong(song),
             ),
+          ] else if (downloaded) ...[
+            const SizedBox(width: 6),
+            const Icon(Icons.download_done_rounded,
+                size: 14, color: MuzixColors.cobaltBlue),
+          ],
+        ],
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
           IconButton(
             icon: Icon(
               liked ? Icons.favorite : Icons.favorite_border,
@@ -2401,9 +2389,22 @@ class _SpotifyShellState extends State<SpotifyShell> {
             icon: const Icon(Icons.more_vert, color: Colors.white60, size: 21),
             onSelected: (value) {
               if (value == 'playlist') _addSongToPlaylist(song);
+              if (value == 'download') _downloadSong(song);
+              if (value == 'remove_download') _deleteDownloadedSong(song);
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'playlist', child: Row(children: [Icon(Icons.playlist_add), SizedBox(width: 10), Text('Add to playlist')])),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: downloaded ? 'remove_download' : 'download',
+                child: Row(children: [
+                  Icon(downloaded ? Icons.delete_outline : Icons.download_for_offline_outlined),
+                  const SizedBox(width: 10),
+                  Text(downloaded ? 'Remove Download' : 'Download'),
+                ]),
+              ),
+              const PopupMenuItem(
+                value: 'playlist',
+                child: Row(children: [Icon(Icons.playlist_add), SizedBox(width: 10), Text('Add to playlist')]),
+              ),
             ],
           ),
         ],
@@ -2418,8 +2419,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
     final progress = _duration.inMilliseconds > 0
         ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0).toDouble()
         : 0.0;
-    final downloaded = _getLocalPath(song.id) != null || song.isDownloaded;
-
     return GestureDetector(
       onTap: _openFullPlayerSheet,
       child: Container(
