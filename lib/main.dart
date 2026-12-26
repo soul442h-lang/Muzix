@@ -1335,7 +1335,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
               _buildHomeTab(),
               _buildSearchTab(),
               _buildLibraryTab(),
-              _buildSettingsTab(),
             ],
           ),
           if (_currentSong != null)
@@ -1371,12 +1370,18 @@ class _SpotifyShellState extends State<SpotifyShell> {
             activeIcon: Icon(Icons.library_music),
             label: 'Your Library',
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.tune_outlined),
-            activeIcon: Icon(Icons.tune),
-            label: 'Settings',
-          ),
         ],
+      ),
+    );
+  }
+
+  void _openSettingsPage() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          backgroundColor: _bgColor,
+          body: _buildSettingsTab(),
+        ),
       ),
     );
   }
@@ -1434,6 +1439,12 @@ class _SpotifyShellState extends State<SpotifyShell> {
                           fontSize: 19, fontWeight: FontWeight.bold),
                     ),
                   ],
+                ),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'Settings',
+                  icon: const Icon(Icons.settings_outlined, color: Colors.white70),
+                  onPressed: _openSettingsPage,
                 ),
               ],
             ),
