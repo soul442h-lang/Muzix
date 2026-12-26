@@ -2463,6 +2463,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      // The inner Up Next sheet owns vertical dragging. Prevent the outer
+      // modal from interpreting a downward drag as a dismiss gesture.
+      enableDrag: false,
       backgroundColor: Colors.transparent,
       builder: (context) {
         return StatefulBuilder(
@@ -2511,7 +2514,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
                   height: MediaQuery.of(context).size.height * 0.94,
                   // Reserve extra space at the bottom so the playback controls
                   // sit above the collapsed Up Next handle, as in the reference.
-                  padding: const EdgeInsets.fromLTRB(24, 18, 24, 76),
+                  padding: EdgeInsets.fromLTRB(
+                    24, 18, 24, MediaQuery.of(context).size.height * 0.36),
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
@@ -2824,9 +2828,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
                       controller: queueSheetController,
                       initialChildSize: 0.13,
                       minChildSize: 0.13,
-                      maxChildSize: 0.82,
+                      maxChildSize: 0.38,
                       snap: true,
-                      snapSizes: const [0.13, 0.82],
+                      snapSizes: const [0.13, 0.38],
                       builder: (sheetContext, scrollController) => ClipRRect(
                         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
                         child: BackdropFilter(
@@ -2840,8 +2844,26 @@ class _SpotifyShellState extends State<SpotifyShell> {
                             child: Column(children: [
                               GestureDetector(
                                 behavior: HitTestBehavior.opaque,
+                                onVerticalDragUpdate: (details) {
+                                  final height = MediaQuery.of(sheetContext).size.height;
+                                  final next = (queueSheetController.size -
+                                          details.delta.dy / height)
+                                      .clamp(0.13, 0.38)
+                                      .toDouble();
+                                  queueSheetController.jumpTo(next);
+                                },
+                                onVerticalDragEnd: (_) {
+                                  final target = queueSheetController.size >= 0.255
+                                      ? 0.38
+                                      : 0.13;
+                                  queueSheetController.animateTo(
+                                    target,
+                                    duration: const Duration(milliseconds: 220),
+                                    curve: Curves.easeOutCubic,
+                                  );
+                                },
                                 onTap: () => queueSheetController.animateTo(
-                                  queueSheetController.size > 0.5 ? 0.13 : 0.82,
+                                  queueSheetController.size > 0.255 ? 0.13 : 0.38,
                                   duration: const Duration(milliseconds: 280),
                                   curve: Curves.easeOutCubic,
                                 ),
