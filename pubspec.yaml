@@ -19,6 +19,7 @@ dependencies:
   flutter_svg: ^2.0.17
   url_launcher: ^6.3.2
   permission_handler: ^12.0.3
+  palette_generator: ^0.3.3+7
   
 dev_dependencies:
   flutter_test:
