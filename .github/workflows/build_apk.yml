@@ -59,13 +59,78 @@ jobs:
             echo "No KEYSTORE_BASE64 secret found; skipping release signing."
           fi
 
+      - name: Enforce Android embedding v2
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          tree = ET.parse(path)
+          root = tree.getroot()
+          android = "{http://schemas.android.com/apk/res/android}"
+          app = root.find("application")
+          if app is None:
+              raise SystemExit("Android manifest has no application element")
+
+          # Remove the retired v1 application class if one was carried into the scaffold.
+          app_name = app.get(android + "name", "")
+          if app_name == "io.flutter.app.FlutterApplication":
+              del app.attrib[android + "name"]
+
+          # Flutter's v2 embedding marker must be present in the merged app manifest.
+          for node in list(app.findall("meta-data")):
+              if node.get(android + "name") == "flutterEmbedding":
+                  app.remove(node)
+          ET.SubElement(app, "meta-data", {
+              android + "name": "flutterEmbedding",
+              android + "value": "2",
+          })
+
+          # Fail early if any retired v1 embedding class remains in the app manifest.
+          manifest_text = ET.tostring(root, encoding="unicode")
+          if "io.flutter.app." in manifest_text:
+              raise SystemExit("Retired Flutter v1 embedding reference remains in AndroidManifest.xml")
+
+          # Preserve the canonical Android namespace prefix. Flutter's embedding
+          # detector checks the serialized manifest's android:name/value attributes.
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+          ET.indent(tree, space="    ")
+          tree.write(path, encoding="utf-8", xml_declaration=True)
+
+          serialized = path.read_text(encoding="utf-8")
+          if 'android:name="flutterEmbedding"' not in serialized or 'android:value="2"' not in serialized:
+              raise SystemExit("Flutter embedding v2 marker was not serialized with the android: prefix")
+
+          print("Verified Flutter Android embedding v2 marker and removed legacy application class.")
+          PY
+
       - name: Save generated Android manifest
         run: |
           mkdir -p build/diagnostics
           cp android/app/src/main/AndroidManifest.xml build/diagnostics/source-AndroidManifest.xml
 
+      - name: Diagnose Android embedding before build
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== Android manifest ==="
+          cat android/app/src/main/AndroidManifest.xml
+          echo "=== Legacy v1 references across generated Android files ==="
+          if grep -RInE 'io\\.flutter\\.app|flutterEmbedding.{0,80}value="[[:space:]]*1' android --include='*.xml' --include='*.kt' --include='*.java' --include='*.gradle' --include='*.kts'; then
+            echo "Legacy Android embedding references found above."
+          else
+            echo "No literal legacy v1 references found in scanned Android files."
+          fi
+          echo "=== Android source file inventory ==="
+          find android/app/src -type f | sort
+
       - name: Build Release APK
-        run: flutter build apk --release --build-number=${{ github.run_number }}
+        shell: bash
+        run: |
+          set -o pipefail
+          flutter build apk --release --build-number=${{ github.run_number }} --verbose 2>&1 | tee build/diagnostics/flutter-build.log
 
       - name: Inspect packaged Android manifest
         shell: bash
@@ -97,7 +162,7 @@ jobs:
             echo "Custom notification icon: drawable/ic_notification (verified in APK resource table)"
             echo
             echo "Relevant entries found in the final packaged manifest:"
-            grep -E "AudioService|AudioServiceActivity|MediaButtonReceiver|FOREGROUND_SERVICE|POST_NOTIFICATIONS|WAKE_LOCK|INTERNET|mediaPlayback|MediaBrowserService|MEDIA_BUTTON" build/diagnostics/packaged-AndroidManifest.txt || true
+            grep -E "flutterEmbedding|AudioService|AudioServiceActivity|MediaButtonReceiver|FOREGROUND_SERVICE|POST_NOTIFICATIONS|WAKE_LOCK|INTERNET|mediaPlayback|MediaBrowserService|MEDIA_BUTTON" build/diagnostics/packaged-AndroidManifest.txt || true
           } | tee build/diagnostics/summary.txt
 
       - name: Upload APK Artifact
