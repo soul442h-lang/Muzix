@@ -2527,12 +2527,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
             ),
             onPressed: () => _toggleLike(song),
           ),
-          IconButton(tooltip: 'More options', icon: const Icon(Icons.more_vert, color: Colors.white60, size: 21), onPressed: () => _showTrackActions(song)),
-              const PopupMenuItem(
-                value: 'playlist',
-                child: Row(children: [Icon(Icons.playlist_add), SizedBox(width: 10), Text('Add to playlist')]),
-              ),
-            ],
+          IconButton(
+            tooltip: 'More options',
+            icon: const Icon(Icons.more_vert, color: Colors.white60, size: 21),
+            onPressed: () => _showTrackActions(song),
           ),
         ],
       ),
