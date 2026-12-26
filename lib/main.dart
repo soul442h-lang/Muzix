@@ -2968,16 +2968,39 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                 onPressed: () => _showTrackActions(song),
                               ),
                               IconButton(
-                                icon: Icon(
-                                  isDownloaded
-                                      ? Icons.check_circle
-                                      : Icons.download_for_offline_outlined,
-                                  color: isDownloaded
-                                      ? MuzixColors.cobaltBlue
-                                      : Colors.white,
+                                tooltip: isDownloaded ? 'Remove Download' : 'Download',
+                                icon: SizedBox(
+                                  width: 25,
+                                  height: 25,
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      if (_downloadingIds.contains(song.id))
+                                        CircularProgressIndicator(
+                                          strokeWidth: 2.2,
+                                          value: (_downloadProgress[song.id] ?? -1) < 0
+                                              ? null
+                                              : _downloadProgress[song.id],
+                                          color: MuzixColors.cobaltBlue,
+                                        ),
+                                      Icon(
+                                        isDownloaded
+                                            ? Icons.check_circle
+                                            : Icons.download_for_offline_outlined,
+                                        color: isDownloaded
+                                            ? MuzixColors.cobaltBlue
+                                            : Colors.white,
+                                        size: 21,
+                                      ),
+                                    ],
+                                  ),
                                 ),
                                 onPressed: () async {
-                                  await _downloadSong(song);
+                                  if (isDownloaded) {
+                                    await _deleteDownloadedSong(song);
+                                  } else {
+                                    await _downloadSong(song);
+                                  }
                                   setModalState(() {});
                                 },
                               ),
