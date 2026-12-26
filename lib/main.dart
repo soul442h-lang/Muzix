@@ -1183,10 +1183,13 @@ class _SpotifyShellState extends State<SpotifyShell> {
           : (hour >= 11 && hour < 17
               ? 'feel good pop hits'
               : (hour >= 17 && hour < 22
-                  ? 'popular regional songs'
+                  ? 'popular Malayalam songs'
                   : 'late night chill songs'));
+      // Quick Picks uses regional-language catalogue queries, not the word
+      // "REGIONAL" appended to a generic search. This is discovery, not a
+      // provider-certified chart ranking.
       final results = await Future.wait([
-        _musicService.searchSongs('Top Bollywood Hits 2026', limit: 12),
+        _musicService.searchSongs('Malayalam latest hit songs', limit: 12),
         _musicService.searchSongs('$preferredArtist Songs', limit: 10),
         _musicService.searchSongs('English Pop Hits', limit: 10),
         _musicService.searchSongs(timeOfDayQuery, limit: 8),
