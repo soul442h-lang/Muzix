@@ -337,6 +337,22 @@ class MainActivity : FlutterActivity() {
                     startService(intent)
                     result.success(null)
                 }
+                "equalizer" -> {
+                    val data = call.arguments as? Map<*, *>
+                    val sessionId = (data?.get("audioSessionId") as? Number)?.toInt() ?: 0
+                    val enabled = data?.get("enabled") as? Boolean ?: false
+                    val bands = (data?.get("bands") as? List<*>)?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList()
+                    if (sessionId <= 0) {
+                        result.error("NO_AUDIO_SESSION", "Audio session is not ready yet", null)
+                    } else {
+                        try {
+                            if (MuzixEqualizer.apply(sessionId, enabled, bands)) result.success(null)
+                            else result.error("EQUALIZER_UNAVAILABLE", "Equalizer could not be attached to the player", null)
+                        } catch (error: Exception) {
+                            result.error("EQUALIZER_ERROR", error.message, null)
+                        }
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
@@ -542,8 +558,37 @@ class MuzixMediaSessionService : Service() {
 }
 '''.replace("__PACKAGE__", package_name)
 
+    equalizer = r'''package __PACKAGE__
+
+import android.media.audiofx.Equalizer
+
+object MuzixEqualizer {
+    @Volatile private var effect: Equalizer? = null
+
+    @Synchronized
+    fun apply(audioSessionId: Int, enabled: Boolean, levels: List<Int>): Boolean {
+        if (audioSessionId <= 0) return false
+        val current = effect
+        if (current == null || current.audioSession != audioSessionId) {
+            try { current?.release() } catch (_: Exception) {}
+            effect = Equalizer(0, audioSessionId)
+        }
+        val eq = effect ?: return false
+        val range = eq.bandLevelRange
+        val count = eq.numberOfBands.toInt()
+        for (index in 0 until minOf(count, levels.size)) {
+            val level = levels[index].coerceIn(range[0].toInt(), range[1].toInt())
+            eq.setBandLevel(index.toShort(), level.toShort())
+        }
+        eq.enabled = enabled
+        return true
+    }
+}
+'''.replace("__PACKAGE__", package_name)
+
     (package_path / "MainActivity.kt").write_text(activity, encoding="utf-8")
     (package_path / "MuzixMediaSessionService.kt").write_text(service, encoding="utf-8")
+    (package_path / "MuzixEqualizer.kt").write_text(equalizer, encoding="utf-8")
     print(f"Generated native MediaSession host in {package_path}")
 
 
