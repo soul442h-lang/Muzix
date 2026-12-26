@@ -2338,9 +2338,9 @@ class _SpotifyShellState extends State<SpotifyShell> {
         return DraggableScrollableSheet(
           initialChildSize: 0.17,
           minChildSize: 0.16,
-          maxChildSize: 0.55,
+          maxChildSize: 0.52,
           snap: true,
-          snapSizes: const [0.16, 0.55],
+          snapSizes: const [0.16, 0.52],
           builder: (sheetContext, scrollController) {
             return Container(
               decoration: BoxDecoration(
@@ -2366,11 +2366,14 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     child: Row(
                       children: [
                         const Expanded(
-                          child: Text(
-                            'Up Next',
-                            style: TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.bold,
+                          child: Center(
+                            child: Text(
+                              'Up Next',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                         ),
@@ -2420,7 +2423,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                 ),
                                 leading: ClipRRect(
                                   borderRadius: BorderRadius.circular(9),
-                                  child: _albumImage(song.imageUrl, 50),
+                                  child: _songArtwork(song, 50),
                                 ),
                                 title: Text(
                                   song.title,
@@ -2463,16 +2466,19 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                         )
                                       else
                                         const SizedBox(width: 20),
-                                      ReorderableDragStartListener(
-                                        index: index,
-                                        child: const Padding(
-                                          padding: EdgeInsets.only(left: 8),
-                                          child: Icon(
-                                            Icons.drag_handle,
-                                            color: Colors.white38,
+                                      if (!isCurrent)
+                                        ReorderableDragStartListener(
+                                          index: index,
+                                          child: const Padding(
+                                            padding: EdgeInsets.only(left: 8),
+                                            child: Icon(
+                                              Icons.drag_handle,
+                                              color: Colors.white38,
+                                            ),
                                           ),
-                                        ),
-                                      ),
+                                        )
+                                      else
+                                        const SizedBox(width: 20),
                                     ],
                                   ),
                                 ),
