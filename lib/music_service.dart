@@ -455,4 +455,78 @@ class MusicService {
       ),
     ).take(limit).toList();
   }
+  /// Fetches songs from actual Malayalam-labelled editorial playlists rather
+  /// than treating an ordinary keyword search as a chart.
+  Future<List<Song>> fetchRegionalQuickPicks({int limit = 8}) async {
+    final hosts = [
+      'https://saavn.dev',
+      'https://saavn.bycomsolutions.com',
+      'https://jio.shnwaz.dev',
+    ];
+    for (final host in hosts) {
+      try {
+        final searchUri = Uri.parse('$host/api/search/playlists').replace(
+          queryParameters: {'query': 'Malayalam hits', 'page': '0', 'limit': '20'},
+        );
+        final response = await http.get(searchUri, headers: const {
+          'Accept': 'application/json',
+          'User-Agent': 'Muzix/2.0 (Android; Flutter)',
+        }).timeout(const Duration(seconds: 7));
+        if (response.statusCode != 200) continue;
+        final decoded = jsonDecode(response.body);
+        if (decoded is! Map) continue;
+        final data = decoded['data'];
+        final candidates = data is Map && data['results'] is List
+            ? data['results'] as List
+            : <dynamic>[];
+        final regional = candidates.whereType<Map>().where((playlist) {
+          final title = (playlist['name'] ?? playlist['title'] ?? '').toString().toLowerCase();
+          final language = (playlist['language'] ?? '').toString().toLowerCase();
+          return language.contains('malayalam') || title.contains('malayalam');
+        }).take(3).toList();
+        for (final playlist in regional) {
+          final id = (playlist['id'] ?? playlist['listid'] ?? '').toString();
+          if (id.isEmpty) continue;
+          final detailsUri = Uri.parse('$host/api/playlists').replace(
+            queryParameters: {'id': id, 'page': '0', 'limit': '30'},
+          );
+          final detailsResponse = await http.get(detailsUri, headers: const {
+            'Accept': 'application/json',
+            'User-Agent': 'Muzix/2.0 (Android; Flutter)',
+          }).timeout(const Duration(seconds: 7));
+          if (detailsResponse.statusCode != 200) continue;
+          final detailsDecoded = jsonDecode(detailsResponse.body);
+          if (detailsDecoded is! Map) continue;
+          final detailsData = detailsDecoded['data'];
+          final rawSongs = detailsData is Map
+              ? (detailsData['songs'] ?? detailsData['results'] ?? detailsData['list'])
+              : null;
+          if (rawSongs is! List) continue;
+          final songs = <Song>[];
+          for (final raw in rawSongs) {
+            if (raw is! Map) continue;
+            try {
+              final song = Song.fromApiJson(Map<String, dynamic>.from(raw));
+              if (song.id.isNotEmpty && song.streamUrl.isNotEmpty) songs.add(song);
+            } catch (_) {}
+          }
+          if (songs.isNotEmpty) {
+            return deduplicateSearchTracks<Song>(
+              songs,
+              extract: (song) => SearchTrackCandidate(
+                id: song.id,
+                title: song.title,
+                artist: song.artist,
+                artworkUrl: song.imageUrl,
+              ),
+            ).take(limit).toList();
+          }
+        }
+      } catch (_) {
+        // Try the next compatible public API host.
+      }
+    }
+    return [];
+  }
+
 }
