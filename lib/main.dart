@@ -2987,7 +2987,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                           final active = index == _currentIndex;
                                           return Container(
                                             key: ValueKey(
-                                              'up-next-\${queuedSong.id}-$index',
+                                              'up-next-$index',
                                             ),
                                             margin: const EdgeInsets.only(
                                               bottom: 7,
