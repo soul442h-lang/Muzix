@@ -2463,497 +2463,653 @@ class _SpotifyShellState extends State<SpotifyShell> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      // The inner Up Next sheet owns vertical dragging. Prevent the outer
-      // modal from interpreting a downward drag as a dismiss gesture.
       enableDrag: false,
       backgroundColor: Colors.transparent,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            return StreamBuilder<Duration>(
-              stream: _player.positionStream,
-              builder: (context, snapshot) {
-                final song = _currentSong;
-                if (song == null) return const SizedBox.shrink();
-                final pos = snapshot.data ?? _position;
-                final isDownloaded =
-                    _getLocalPath(song.id) != null || song.isDownloaded;
+      builder: (context) => StatefulBuilder(
+        builder: (context, setModalState) => StreamBuilder<Duration>(
+          stream: _player.positionStream,
+          builder: (context, snapshot) {
+            final song = _currentSong;
+            if (song == null) return const SizedBox.shrink();
+            final pos = snapshot.data ?? _position;
+            final isDownloaded =
+                _getLocalPath(song.id) != null || song.isDownloaded;
 
-                if (showLyricsView &&
-                    !loadingLyrics &&
-                    loadedLyricsSongId != song.id) {
-                  loadingLyrics = true;
-                  loadedLyricsSongId = song.id;
-                  _lyricsService
-                      .fetchLyrics(song.title, song.artist)
-                      .then((res) {
-                    if (context.mounted) {
-                      setModalState(() {
-                        lyricsData = res;
-                        loadingLyrics = false;
-                      });
-                    }
+            if (showLyricsView &&
+                !loadingLyrics &&
+                loadedLyricsSongId != song.id) {
+              loadingLyrics = true;
+              loadedLyricsSongId = song.id;
+              _lyricsService.fetchLyrics(song.title, song.artist).then((res) {
+                if (context.mounted) {
+                  setModalState(() {
+                    lyricsData = res;
+                    loadingLyrics = false;
                   });
                 }
+              });
+            }
 
-
-                if (accentSongId != song.id) {
-                  accentSongId = song.id;
-                  if (song.imageUrl.startsWith('http')) {
-                    PaletteGenerator.fromImageProvider(NetworkImage(song.imageUrl), size: const Size(180, 180)).then((palette) {
-                      if (context.mounted && accentSongId == song.id) {
-                        setModalState(() => queueAccent = palette.vibrantColor?.color ?? palette.dominantColor?.color ?? palette.mutedColor?.color ?? MuzixColors.cobaltBlue);
-                      }
-                    }).catchError((_) {});
+            if (accentSongId != song.id) {
+              accentSongId = song.id;
+              if (song.imageUrl.startsWith('http')) {
+                PaletteGenerator.fromImageProvider(
+                  NetworkImage(song.imageUrl),
+                  size: const Size(180, 180),
+                ).then((palette) {
+                  if (context.mounted && accentSongId == song.id) {
+                    setModalState(() {
+                      queueAccent = palette.vibrantColor?.color ??
+                          palette.dominantColor?.color ??
+                          palette.mutedColor?.color ??
+                          MuzixColors.cobaltBlue;
+                    });
                   }
-                }
-                return SizedBox(
-                  height: MediaQuery.of(context).size.height * 0.94,
-                  child: Stack(children: [
-                    Container(
-                  height: MediaQuery.of(context).size.height * 0.94,
-                  // Reserve extra space at the bottom so the playback controls
-                  // sit above the collapsed Up Next handle, as in the reference.
-                  padding: EdgeInsets.fromLTRB(
-                    24, 18, 24, MediaQuery.of(context).size.height * 0.36),
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color(0xFF1A237E),
-                        Color(0xFF3B0D18),
-                        Color(0xFF0A0A0E),
-                      ],
+                }).catchError((_) {});
+              }
+            }
+
+            final topGlow =
+                Color.lerp(queueAccent, Colors.black, 0.48) ?? Colors.black;
+            final midGlow =
+                Color.lerp(queueAccent, Colors.black, 0.72) ?? Colors.black;
+
+            return SizedBox(
+              height: MediaQuery.of(context).size.height * 0.94,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [topGlow, midGlow, Colors.black],
+                        stops: const [0.0, 0.52, 1.0],
+                      ),
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(22),
+                      ),
                     ),
-                    borderRadius:
-                        BorderRadius.vertical(top: Radius.circular(22)),
+                    child: SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 8, 24, 82),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final artworkSize =
+                                (constraints.maxWidth * 0.88)
+                                    .clamp(0.0, constraints.maxHeight * 0.47)
+                                    .toDouble();
+
+                            return Column(
+                              children: [
+                                SizedBox(
+                                  height: 44,
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      IconButton(
+                                        padding: EdgeInsets.zero,
+                                        icon: const Icon(
+                                          Icons.keyboard_arrow_down,
+                                          size: 30,
+                                        ),
+                                        onPressed: () => Navigator.pop(context),
+                                      ),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            tooltip: 'Lyrics',
+                                            icon: Icon(
+                                              Icons.lyrics_outlined,
+                                              color: showLyricsView
+                                                  ? queueAccent
+                                                  : Colors.white,
+                                            ),
+                                            onPressed: () =>
+                                                setModalState(() {
+                                              showLyricsView = !showLyricsView;
+                                            }),
+                                          ),
+                                          IconButton(
+                                            tooltip: isDownloaded
+                                                ? 'Downloaded'
+                                                : 'Download',
+                                            icon: Icon(
+                                              isDownloaded
+                                                  ? Icons.check_circle
+                                                  : Icons.download_for_offline_outlined,
+                                              color: isDownloaded
+                                                  ? queueAccent
+                                                  : Colors.white,
+                                            ),
+                                            onPressed: () async {
+                                              await _downloadSong(song);
+                                              setModalState(() {});
+                                            },
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                if (showLyricsView)
+                                  Expanded(
+                                    child: _buildLyricsPane(
+                                      loadingLyrics,
+                                      lyricsData,
+                                      pos,
+                                      setModalState,
+                                    ),
+                                  )
+                                else
+                                  SizedBox(
+                                    width: artworkSize,
+                                    height: artworkSize,
+                                    child: GestureDetector(
+                                      onDoubleTap: () async {
+                                        await _toggleLike(song);
+                                        setModalState(() {});
+                                      },
+                                      onHorizontalDragEnd: (details) async {
+                                        if (!_coverSwipeGestures) return;
+                                        final velocity =
+                                            details.primaryVelocity ?? 0;
+                                        if (velocity < -250 && _player.hasNext) {
+                                          await _player.seekToNext();
+                                        } else if (velocity > 250 &&
+                                            _player.hasPrevious) {
+                                          await _player.seekToPrevious();
+                                        }
+                                        setModalState(() {});
+                                      },
+                                      onVerticalDragUpdate: (details) async {
+                                        if (!_coverVerticalVolume) return;
+                                        _currentVolume = (_currentVolume -
+                                                details.delta.dy * 0.005)
+                                            .clamp(0.0, 1.0)
+                                            .toDouble();
+                                        await _player.setVolume(_currentVolume);
+                                      },
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(24),
+                                        child: _albumImage(
+                                          song.imageUrl,
+                                          artworkSize,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  song.title,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 25,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  song.artist,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                                const Spacer(),
+                                SliderTheme(
+                                  data: SliderTheme.of(context).copyWith(
+                                    thumbShape: const RoundSliderThumbShape(
+                                      enabledThumbRadius: 8,
+                                    ),
+                                    overlayShape:
+                                        const RoundSliderOverlayShape(
+                                      overlayRadius: 16,
+                                    ),
+                                    trackHeight: 3.5,
+                                  ),
+                                  child: Slider(
+                                    activeColor: Colors.white,
+                                    inactiveColor: Colors.white38,
+                                    min: 0,
+                                    max: _duration.inMilliseconds > 0
+                                        ? _duration.inMilliseconds.toDouble()
+                                        : 1.0,
+                                    value: pos.inMilliseconds
+                                        .clamp(
+                                          0,
+                                          _duration.inMilliseconds > 0
+                                              ? _duration.inMilliseconds
+                                              : 1,
+                                        )
+                                        .toDouble(),
+                                    onChanged: (value) => _player.seek(
+                                      Duration(milliseconds: value.toInt()),
+                                    ),
+                                  ),
+                                ),
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 4),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        _formatDuration(pos),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                      Text(
+                                        _formatDuration(_duration),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 26),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    IconButton(
+                                      iconSize: 26,
+                                      icon: Icon(
+                                        Icons.shuffle,
+                                        color: _isShuffle
+                                            ? queueAccent
+                                            : Colors.white70,
+                                      ),
+                                      onPressed: () async {
+                                        final next = !_isShuffle;
+                                        await _player.setShuffleModeEnabled(next);
+                                        setState(() => _isShuffle = next);
+                                        setModalState(() {});
+                                      },
+                                    ),
+                                    IconButton(
+                                      iconSize: 34,
+                                      icon: const Icon(
+                                        Icons.skip_previous_rounded,
+                                      ),
+                                      onPressed: () async {
+                                        if (_replayOnSkipPrev &&
+                                            pos.inSeconds > 3) {
+                                          await _player.seek(Duration.zero);
+                                        } else if (_player.hasPrevious) {
+                                          await _player.seekToPrevious();
+                                        } else {
+                                          await _player.seek(Duration.zero);
+                                        }
+                                        setModalState(() {});
+                                      },
+                                    ),
+                                    GestureDetector(
+                                      onTap: () async {
+                                        if (_player.playing) {
+                                          await _player.pause();
+                                        } else {
+                                          await _playWithNotificationPermission();
+                                        }
+                                        setModalState(() {});
+                                      },
+                                      child: Container(
+                                        width: 78,
+                                        height: 78,
+                                        decoration: const BoxDecoration(
+                                          color: Colors.white,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: (_player.processingState ==
+                                                    ProcessingState.loading ||
+                                                _player.processingState ==
+                                                    ProcessingState.buffering)
+                                            ? const Center(
+                                                child: MuzixLoader(size: 30),
+                                              )
+                                            : Icon(
+                                                _player.playing
+                                                    ? Icons.pause_rounded
+                                                    : Icons.play_arrow_rounded,
+                                                color: Colors.black,
+                                                size: 43,
+                                              ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      iconSize: 34,
+                                      icon: const Icon(Icons.skip_next_rounded),
+                                      onPressed: () async {
+                                        if (_player.hasNext) {
+                                          await _player.seekToNext();
+                                        }
+                                        setModalState(() {});
+                                      },
+                                    ),
+                                    IconButton(
+                                      iconSize: 26,
+                                      icon: Icon(
+                                        _loopMode == LoopMode.one
+                                            ? Icons.repeat_one
+                                            : Icons.repeat,
+                                        color: _loopMode != LoopMode.off
+                                            ? queueAccent
+                                            : Colors.white70,
+                                      ),
+                                      onPressed: () async {
+                                        final nextMode =
+                                            _loopMode == LoopMode.off
+                                                ? LoopMode.all
+                                                : (_loopMode == LoopMode.all
+                                                    ? LoopMode.one
+                                                    : LoopMode.off);
+                                        await _player.setLoopMode(nextMode);
+                                        setState(() => _loopMode = nextMode);
+                                        setModalState(() {});
+                                      },
+                                    ),
+                                  ],
+                                ),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: IconButton(
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 44,
+                                      minHeight: 44,
+                                    ),
+                                    iconSize: 28,
+                                    icon: Icon(
+                                      _isLiked(song)
+                                          ? Icons.favorite
+                                          : Icons.favorite_border,
+                                      color: _isLiked(song)
+                                          ? MuzixColors.crimsonRed
+                                          : Colors.white,
+                                    ),
+                                    onPressed: () async {
+                                      await _toggleLike(song);
+                                      setModalState(() {});
+                                    },
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ),
                   ),
-                  child: Column(
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          IconButton(
-                            icon: const Icon(Icons.keyboard_arrow_down,
-                                size: 32),
-                            onPressed: () => Navigator.pop(context),
-                          ),
-                          Text(
-                            isDownloaded ? 'PLAYING OFFLINE' : 'NOW PLAYING',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              letterSpacing: 1.8,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white70,
+                  DraggableScrollableSheet(
+                    controller: queueSheetController,
+                    initialChildSize: 0.085,
+                    minChildSize: 0.085,
+                    maxChildSize: 0.62,
+                    snap: true,
+                    snapSizes: const [0.085, 0.62],
+                    builder: (sheetContext, scrollController) => ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(25),
+                      ),
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.88),
+                            border: Border(
+                              top: BorderSide(
+                                color: queueAccent.withValues(alpha: 0.28),
+                                width: 1,
+                              ),
                             ),
                           ),
-                          Row(
+                          child: Column(
                             children: [
-                              IconButton(
-                                icon: Icon(
-                                  Icons.lyrics_outlined,
-                                  color: showLyricsView
-                                      ? MuzixColors.warmAmber
-                                      : Colors.white,
-                                ),
-                                onPressed: () => setModalState(
-                                    () => showLyricsView = !showLyricsView),
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  isDownloaded
-                                      ? Icons.check_circle
-                                      : Icons.download_for_offline_outlined,
-                                  color: isDownloaded
-                                      ? MuzixColors.cobaltBlue
-                                      : Colors.white,
-                                ),
-                                onPressed: () async {
-                                  await _downloadSong(song);
-                                  setModalState(() {});
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onVerticalDragUpdate: (details) {
+                                  final height =
+                                      MediaQuery.of(sheetContext).size.height *
+                                          0.94;
+                                  final next =
+                                      (queueSheetController.size -
+                                              details.delta.dy / height)
+                                          .clamp(0.085, 0.62)
+                                          .toDouble();
+                                  queueSheetController.jumpTo(next);
                                 },
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-
-                      // Center Area: Either Synced Lyrics OR Interactive Beat-Reactive Artwork
-                      Expanded(
-                        child: showLyricsView
-                            ? _buildLyricsPane(
-                                loadingLyrics, lyricsData, pos, setModalState)
-                            : Center(
-                                child: GestureDetector(
-                                  onDoubleTap: () async {
-                                    await _toggleLike(song);
-                                    setModalState(() {});
-                                  },
-                                  onHorizontalDragEnd: (details) async {
-                                    if (!_coverSwipeGestures) return;
-                                    final vx = details.primaryVelocity ?? 0;
-                                    if (vx < -250 && _player.hasNext) {
-                                      await _player.seekToNext();
-                                    } else if (vx > 250 &&
-                                        _player.hasPrevious) {
-                                      await _player.seekToPrevious();
-                                    }
-                                    setModalState(() {});
-                                  },
-                                  onVerticalDragUpdate: (details) async {
-                                    if (!_coverVerticalVolume) return;
-                                    _currentVolume = (_currentVolume -
-                                            details.delta.dy * 0.005)
-                                        .clamp(0.0, 1.0).toDouble();
-                                    await _player.setVolume(_currentVolume);
-                                  },
+                                onVerticalDragEnd: (_) {
+                                  final target =
+                                      queueSheetController.size >= 0.35
+                                          ? 0.62
+                                          : 0.085;
+                                  queueSheetController.animateTo(
+                                    target,
+                                    duration:
+                                        const Duration(milliseconds: 240),
+                                    curve: Curves.easeOutCubic,
+                                  );
+                                },
+                                onTap: () {
+                                  final target =
+                                      queueSheetController.size > 0.2
+                                          ? 0.085
+                                          : 0.62;
+                                  queueSheetController.animateTo(
+                                    target,
+                                    duration:
+                                        const Duration(milliseconds: 280),
+                                    curve: Curves.easeOutCubic,
+                                  );
+                                },
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(18, 10, 18, 12),
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Container(
-                                        padding: const EdgeInsets.all(4),
+                                        width: 42,
+                                        height: 5,
                                         decoration: BoxDecoration(
+                                          color: Colors.white70,
                                           borderRadius:
-                                              BorderRadius.circular(18),
-                                          gradient: _isPlaying
-                                              ? MuzixColors.brandGradient
-                                              : null,
-                                          boxShadow: _isPlaying
-                                              ? [
-                                                  BoxShadow(
-                                                    color: MuzixColors
-                                                        .crimsonRed
-                                                        .withValues(alpha: 0.4),
-                                                    blurRadius: 24,
-                                                  ),
-                                                ]
-                                              : [],
-                                        ),
-                                        child: ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(14),
-                                          child:
-                                              _albumImage(song.imageUrl, 260),
+                                              BorderRadius.circular(8),
                                         ),
                                       ),
-                                      const SizedBox(height: 18),
-                                      MuzixBeatVisualizer(
-                                          isPlaying: _isPlaying),
+                                      const SizedBox(height: 12),
+                                      const Text(
+                                        'Up Next',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 19,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
                                     ],
                                   ),
                                 ),
                               ),
-                      ),
-
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  song.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontSize: 21,
-                                      fontWeight: FontWeight.bold),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  song.artist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontSize: 14, color: Colors.white70),
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            iconSize: 30,
-                            icon: Icon(
-                              _isLiked(song)
-                                  ? Icons.favorite
-                                  : Icons.favorite_border,
-                              color: _isLiked(song)
-                                  ? MuzixColors.crimsonRed
-                                  : Colors.white,
-                            ),
-                            onPressed: () async {
-                              await _toggleLike(song);
-                              setModalState(() {});
-                            },
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      SliderTheme(
-                        data: SliderTheme.of(context).copyWith(
-                          thumbShape: const RoundSliderThumbShape(
-                              enabledThumbRadius: 6),
-                          trackHeight: 3.5,
-                        ),
-                        child: Slider(
-                          activeColor: MuzixColors.crimsonRed,
-                          inactiveColor: Colors.white24,
-                          min: 0,
-                          max: _duration.inMilliseconds > 0
-                              ? _duration.inMilliseconds.toDouble()
-                              : 1.0,
-                          value: pos.inMilliseconds
-                              .clamp(
-                                  0,
-                                  _duration.inMilliseconds > 0
-                                      ? _duration.inMilliseconds
-                                      : 1)
-                              .toDouble(),
-                          onChanged: (val) => _player
-                              .seek(Duration(milliseconds: val.toInt())),
-                        ),
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(_formatDuration(pos),
-                              style: const TextStyle(
-                                  fontSize: 12, color: Colors.white60)),
-                          Text(_formatDuration(_duration),
-                              style: const TextStyle(
-                                  fontSize: 12, color: Colors.white60)),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          IconButton(
-                            icon: Icon(
-                              Icons.shuffle,
-                              color: _isShuffle
-                                  ? MuzixColors.cobaltBlue
-                                  : Colors.white70,
-                            ),
-                            onPressed: () async {
-                              final next = !_isShuffle;
-                              await _player.setShuffleModeEnabled(next);
-                              setState(() => _isShuffle = next);
-                              setModalState(() {});
-                            },
-                          ),
-                          IconButton(
-                            iconSize: 38,
-                            icon: const Icon(Icons.skip_previous_rounded),
-                            onPressed: () async {
-                              if (_replayOnSkipPrev && pos.inSeconds > 3) {
-                                await _player.seek(Duration.zero);
-                              } else if (_player.hasPrevious) {
-                                await _player.seekToPrevious();
-                              } else {
-                                await _player.seek(Duration.zero);
-                              }
-                              setModalState(() {});
-                            },
-                          ),
-                          GestureDetector(
-                            onTap: () async {
-                              if (_player.playing) {
-                                await _player.pause();
-                              } else {
-                                await _playWithNotificationPermission();
-                              }
-                              setModalState(() {});
-                            },
-                            child: Container(
-                              width: 66,
-                              height: 66,
-                              decoration: const BoxDecoration(
-                                gradient: MuzixColors.brandGradient,
-                                shape: BoxShape.circle,
-                              ),
-                              child: (_player.processingState ==
-                                          ProcessingState.loading ||
-                                      _player.processingState ==
-                                          ProcessingState.buffering)
-                                  ? const Center(child: MuzixLoader(size: 32))
-                                  : Icon(
-                                      _player.playing
-                                          ? Icons.pause_rounded
-                                          : Icons.play_arrow_rounded,
-                                      color: Colors.white,
-                                      size: 40,
-                                    ),
-                            ),
-                          ),
-                          IconButton(
-                            iconSize: 38,
-                            icon: const Icon(Icons.skip_next_rounded),
-                            onPressed: () async {
-                              if (_player.hasNext) {
-                                await _player.seekToNext();
-                              }
-                              setModalState(() {});
-                            },
-                          ),
-                          IconButton(
-                            icon: Icon(
-                              _loopMode == LoopMode.one
-                                  ? Icons.repeat_one
-                                  : Icons.repeat,
-                              color: _loopMode != LoopMode.off
-                                  ? MuzixColors.crimsonRed
-                                  : Colors.white70,
-                            ),
-                            onPressed: () async {
-                              final nextMode = _loopMode == LoopMode.off
-                                  ? LoopMode.all
-                                  : (_loopMode == LoopMode.all
-                                      ? LoopMode.one
-                                      : LoopMode.off);
-                              await _player.setLoopMode(nextMode);
-                              setState(() => _loopMode = nextMode);
-                              setModalState(() {});
-                            },
-                          ),
-                        ],
-                      ),
-
-                    ],
-                  ),
-                ),
-                    DraggableScrollableSheet(
-                      controller: queueSheetController,
-                      initialChildSize: 0.13,
-                      minChildSize: 0.13,
-                      maxChildSize: 0.38,
-                      snap: true,
-                      snapSizes: const [0.13, 0.38],
-                      builder: (sheetContext, scrollController) => ClipRRect(
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                        child: BackdropFilter(
-                          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.68),
-                              border: Border(top: BorderSide(color: queueAccent.withValues(alpha: 0.65), width: 1.2)),
-                              boxShadow: [BoxShadow(color: queueAccent.withValues(alpha: 0.20), blurRadius: 28, spreadRadius: 2)],
-                            ),
-                            child: Column(children: [
-                              GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onVerticalDragUpdate: (details) {
-                                  final height = MediaQuery.of(sheetContext).size.height;
-                                  final next = (queueSheetController.size -
-                                          details.delta.dy / height)
-                                      .clamp(0.13, 0.38)
-                                      .toDouble();
-                                  queueSheetController.jumpTo(next);
-                                },
-                                onVerticalDragEnd: (_) {
-                                  final target = queueSheetController.size >= 0.255
-                                      ? 0.38
-                                      : 0.13;
-                                  queueSheetController.animateTo(
-                                    target,
-                                    duration: const Duration(milliseconds: 220),
-                                    curve: Curves.easeOutCubic,
-                                  );
-                                },
-                                onTap: () => queueSheetController.animateTo(
-                                  queueSheetController.size > 0.255 ? 0.13 : 0.38,
-                                  duration: const Duration(milliseconds: 280),
-                                  curve: Curves.easeOutCubic,
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
-                                  child: Column(children: [
-                                    Container(width: 42, height: 5, decoration: BoxDecoration(color: Colors.white70, borderRadius: BorderRadius.circular(8))),
-                                    const SizedBox(height: 10),
-                                    Row(children: [
-                                      Expanded(child: Text('Up Next', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800, shadows: [Shadow(color: queueAccent.withValues(alpha: 0.55), blurRadius: 14)]))),
-                                      Text('${_queue.length} songs', style: const TextStyle(color: Colors.white60, fontSize: 12)),
-                                    ]),
-                                  ]),
-                                ),
-                              ),
                               Expanded(
-                                child: _queue.isEmpty ? const Center(child: Text('Your queue is empty.')) :
-                                  ReorderableListView.builder(
-                                    scrollController: scrollController,
-                                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 28),
-                                    itemCount: _queue.length,
-                                    onReorder: (oldIndex, newIndex) async {
-                                      if (newIndex > oldIndex) newIndex--;
-                                      if (oldIndex == newIndex) return;
-                                      final source = _player.audioSource;
-                                      if (source is ConcatenatingAudioSource) await source.move(oldIndex, newIndex);
-                                      setState(() {
-                                        final moved = _queue.removeAt(oldIndex);
-                                        _queue.insert(newIndex, moved);
-                                        _currentIndex = _player.currentIndex ?? _currentIndex;
-                                      });
-                                      await _persistPlaybackSession();
-                                      setModalState(() {});
-                                    },
-                                    itemBuilder: (context, index) {
-                                      final queuedSong = _queue[index];
-                                      final active = index == _currentIndex;
-                                      return Container(
-                                        key: ValueKey('up-next-${queuedSong.id}-$index'),
-                                        margin: const EdgeInsets.only(bottom: 7),
-                                        decoration: BoxDecoration(
-                                          color: active ? queueAccent.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.025),
-                                          borderRadius: BorderRadius.circular(13),
-                                          border: active ? Border.all(color: queueAccent.withValues(alpha: 0.52)) : null,
+                                child: _queue.isEmpty
+                                    ? const Center(
+                                        child: Text(
+                                          'Your queue is empty.',
+                                          style: TextStyle(
+                                            color: Colors.white70,
+                                          ),
                                         ),
-                                        child: ListTile(
-                                          dense: true,
-                                          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                          leading: ClipRRect(borderRadius: BorderRadius.circular(7), child: _albumImage(queuedSong.imageUrl, 48)),
-                                          title: Text(queuedSong.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: active ? queueAccent : Colors.white, fontWeight: active ? FontWeight.w800 : FontWeight.w600)),
-                                          subtitle: Text(queuedSong.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                                            if (!active)
-                                              IconButton(
-                                                tooltip: 'Like song',
-                                                visualDensity: VisualDensity.compact,
-                                                icon: Icon(_isLiked(queuedSong) ? Icons.favorite : Icons.favorite_border,
-                                                  color: _isLiked(queuedSong) ? MuzixColors.crimsonRed : Colors.white70, size: 20),
-                                                onPressed: () async {
-                                                  await _toggleLike(queuedSong);
-                                                  setModalState(() {});
-                                                },
-                                              )
-                                            else
-                                              Icon(Icons.graphic_eq_rounded, color: queueAccent, size: 22),
-                                            const SizedBox(width: 5),
-                                            ReorderableDragStartListener(index: index, child: const Icon(Icons.drag_handle, color: Colors.white70)),
-                                          ]),
-                                          onTap: () async {
-                                            await _player.seek(Duration.zero, index: index);
-                                            await _playWithNotificationPermission();
-                                            setModalState(() {});
-                                          },
+                                      )
+                                    : ReorderableListView.builder(
+                                        scrollController: scrollController,
+                                        padding: const EdgeInsets.fromLTRB(
+                                          14,
+                                          0,
+                                          14,
+                                          28,
                                         ),
-                                      );
-                                    },
-                                  ),
+                                        itemCount: _queue.length,
+                                        onReorder: (oldIndex, newIndex) async {
+                                          if (newIndex > oldIndex) newIndex--;
+                                          if (oldIndex == newIndex) return;
+                                          final source = _player.audioSource;
+                                          if (source is ConcatenatingAudioSource) {
+                                            await source.move(oldIndex, newIndex);
+                                          }
+                                          setState(() {
+                                            final moved = _queue.removeAt(oldIndex);
+                                            _queue.insert(newIndex, moved);
+                                            _currentIndex =
+                                                _player.currentIndex ?? _currentIndex;
+                                          });
+                                          await _persistPlaybackSession();
+                                          setModalState(() {});
+                                        },
+                                        itemBuilder: (context, index) {
+                                          final queuedSong = _queue[index];
+                                          final active = index == _currentIndex;
+                                          return Container(
+                                            key: ValueKey(
+                                              'up-next-\${queuedSong.id}-$index',
+                                            ),
+                                            margin: const EdgeInsets.only(
+                                              bottom: 7,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: active
+                                                  ? queueAccent.withValues(
+                                                      alpha: 0.16,
+                                                    )
+                                                  : Colors.white.withValues(
+                                                      alpha: 0.025,
+                                                    ),
+                                              borderRadius:
+                                                  BorderRadius.circular(13),
+                                              border: active
+                                                  ? Border.all(
+                                                      color: queueAccent
+                                                          .withValues(
+                                                    alpha: 0.52,
+                                                  ))
+                                                  : null,
+                                            ),
+                                            child: ListTile(
+                                              dense: true,
+                                              contentPadding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 8,
+                                                vertical: 2,
+                                              ),
+                                              leading: ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(7),
+                                                child: _albumImage(
+                                                  queuedSong.imageUrl,
+                                                  48,
+                                                ),
+                                              ),
+                                              title: Text(
+                                                queuedSong.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: active
+                                                      ? queueAccent
+                                                      : Colors.white,
+                                                  fontWeight: active
+                                                      ? FontWeight.w800
+                                                      : FontWeight.w600,
+                                                ),
+                                              ),
+                                              subtitle: Text(
+                                                queuedSong.artist,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  color: Colors.white70,
+                                                  fontSize: 12,
+                                                ),
+                                              ),
+                                              trailing: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  if (!active)
+                                                    IconButton(
+                                                      tooltip: 'Like song',
+                                                      visualDensity:
+                                                          VisualDensity.compact,
+                                                      icon: Icon(
+                                                        _isLiked(queuedSong)
+                                                            ? Icons.favorite
+                                                            : Icons.favorite_border,
+                                                        color: _isLiked(queuedSong)
+                                                            ? MuzixColors.crimsonRed
+                                                            : Colors.white70,
+                                                        size: 20,
+                                                      ),
+                                                      onPressed: () async {
+                                                        await _toggleLike(queuedSong);
+                                                        setModalState(() {});
+                                                      },
+                                                    )
+                                                  else
+                                                    Icon(
+                                                      Icons.graphic_eq_rounded,
+                                                      color: queueAccent,
+                                                      size: 22,
+                                                    ),
+                                                  const SizedBox(width: 5),
+                                                  ReorderableDragStartListener(
+                                                    index: index,
+                                                    child: const Icon(
+                                                      Icons.drag_handle,
+                                                      color: Colors.white70,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              onTap: () async {
+                                                await _player.seek(
+                                                  Duration.zero,
+                                                  index: index,
+                                                );
+                                                await _playWithNotificationPermission();
+                                                setModalState(() {});
+                                              },
+                                            ),
+                                          );
+                                        },
+                                      ),
                               ),
-                            ]),
+                            ],
                           ),
                         ),
                       ),
                     ),
-                  ]),
-                );
-              },
+                  ),
+                ],
+              ),
             );
           },
-        );
-      },
+        ),
+      ),
     ).whenComplete(queueSheetController.dispose);
   }
 
