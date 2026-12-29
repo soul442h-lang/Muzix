@@ -116,6 +116,8 @@ class _SpotifyShellState extends State<SpotifyShell>
   final Set<String> _likedSongIds = {};
   final Set<String> _downloadingIds = {};
   final Map<String, double> _downloadProgress = {};
+  final Map<String, Song> _activeDownloadSongs = {};
+  final ValueNotifier<int> _downloadRevision = ValueNotifier<int>(0);
   int _totalListeningSeconds = 0;
   Map<String, int> _songPlayCounts = {};
   Map<String, String> _songTitlesCache = {};
@@ -832,7 +834,9 @@ class _SpotifyShellState extends State<SpotifyShell>
     if (_downloadingIds.contains(song.id) || _getLocalPath(song.id) != null) return;
     setState(() {
       _downloadingIds.add(song.id);
+      _activeDownloadSongs[song.id] = song;
       _downloadProgress[song.id] = -1;
+      _downloadRevision.value++;
     });
 
     final client = http.Client();
@@ -858,8 +862,11 @@ class _SpotifyShellState extends State<SpotifyShell>
           sink.add(chunk);
           receivedBytes += chunk.length;
           if (mounted && totalBytes > 0) {
-            setState(() => _downloadProgress[song.id] =
-                (receivedBytes / totalBytes).clamp(0.0, 1.0).toDouble());
+            setState(() {
+              _downloadProgress[song.id] =
+                  (receivedBytes / totalBytes).clamp(0.0, 1.0).toDouble();
+              _downloadRevision.value++;
+            });
           }
         }
         await sink.flush();
@@ -913,6 +920,8 @@ class _SpotifyShellState extends State<SpotifyShell>
         setState(() {
           _downloadingIds.remove(song.id);
           _downloadProgress.remove(song.id);
+          _activeDownloadSongs.remove(song.id);
+          _downloadRevision.value++;
         });
       }
     }
@@ -1815,11 +1824,6 @@ class _SpotifyShellState extends State<SpotifyShell>
                     }
                   },
                 ),
-                shortcut(
-                  icon: Icons.download_for_offline_outlined,
-                  title: 'Downloads',
-                  onTap: _openDownloadsScreen,
-                ),
                 const SizedBox(height: 12),
                 Material(
                   color: _cardColor,
@@ -2486,16 +2490,28 @@ class _SpotifyShellState extends State<SpotifyShell>
                   ),
               ],
             ),
-            body: downloads.isEmpty
-                ? const Center(
+            body: ValueListenableBuilder<int>(
+              valueListenable: _downloadRevision,
+              builder: (context, revision, _) {
+                final active = _activeDownloadSongs.values.toList();
+                final visible = <Song>[
+                  ...active,
+                  ...downloads.where((song) =>
+                      !_activeDownloadSongs.containsKey(song.id)),
+                ];
+                if (visible.isEmpty) {
+                  return const Center(
                     child: Text('Your downloaded songs will appear here.',
                         style: TextStyle(color: Colors.white60)),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.only(bottom: 24),
-                    itemCount: downloads.length,
-                    itemBuilder: (_, index) => _buildSongTile(downloads, index),
-                  ),
+                  );
+                }
+                return ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 24),
+                  itemCount: visible.length,
+                  itemBuilder: (_, index) => _buildSongTile(visible, index),
+                );
+              },
+            ),
           );
         },
       ),
@@ -2804,7 +2820,9 @@ class _SpotifyShellState extends State<SpotifyShell>
                                 ),
                                 const SizedBox(height: 8),
                                 if (showLyricsView)
-                                  Expanded(
+                                  SizedBox(
+                                    width: artworkSize,
+                                    height: artworkSize,
                                     child: _buildLyricsPane(
                                       loadingLyrics,
                                       lyricsData,
