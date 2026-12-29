@@ -2595,6 +2595,8 @@ class _SpotifyShellState extends State<SpotifyShell>
     Color queueAccent = MuzixColors.cobaltBlue;
     String? accentSongId;
     final queueSheetController = DraggableScrollableController();
+    final lyricsScrollController = ScrollController();
+    int lastActiveLyricsIndex = -1;
     double playerDragOffset = 0;
 
     showModalBottomSheet(
@@ -2778,6 +2780,22 @@ class _SpotifyShellState extends State<SpotifyShell>
                                       lyricsData,
                                       pos,
                                       setModalState,
+                                      lyricsScrollController,
+                                      (index) {
+                                        if (index == lastActiveLyricsIndex) return;
+                                        lastActiveLyricsIndex = index;
+                                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                                          if (!lyricsScrollController.hasClients) return;
+                                          final target = (index * 56.0 -
+                                                  lyricsScrollController.position.viewportDimension * 0.42)
+                                              .clamp(0.0, lyricsScrollController.position.maxScrollExtent);
+                                          lyricsScrollController.animateTo(
+                                            target,
+                                            duration: const Duration(milliseconds: 420),
+                                            curve: Curves.easeInOutCubic,
+                                          );
+                                        });
+                                      },
                                     ),
                                   )
                                 else
@@ -3289,6 +3307,7 @@ class _SpotifyShellState extends State<SpotifyShell>
       ),
     ).whenComplete(() {
       queueSheetController.dispose();
+      lyricsScrollController.dispose();
       unawaited(_saveCurrentSessionAsLastSession());
     });
   }
@@ -3298,6 +3317,8 @@ class _SpotifyShellState extends State<SpotifyShell>
     LyricsResult? data,
     Duration pos,
     void Function(void Function()) setModalState,
+    ScrollController scrollController,
+    void Function(int) onActiveIndexChanged,
   ) {
     if (loading) {
       return const Center(
@@ -3329,22 +3350,37 @@ class _SpotifyShellState extends State<SpotifyShell>
         break;
       }
     }
+    onActiveIndexChanged(activeIdx);
     return ListView.builder(
+      controller: scrollController,
+      itemExtent: 56,
+      padding: EdgeInsets.symmetric(
+        vertical: MediaQuery.of(context).size.height * 0.30,
+        horizontal: 20,
+      ),
       itemCount: data.syncedLines.length,
       itemBuilder: (context, index) {
         final line = data.syncedLines[index];
         final isActive = index == activeIdx;
         return GestureDetector(
+          behavior: HitTestBehavior.opaque,
           onTap: () => _player.seek(line.timestamp),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              line.text,
+          child: Center(
+            child: AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeInOut,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: isActive ? 20 : 16,
-                fontWeight: isActive ? FontWeight.w900 : FontWeight.w500,
+                fontSize: isActive ? 23 : 16,
+                height: 1.35,
+                fontWeight: isActive ? FontWeight.w900 : FontWeight.w600,
                 color: isActive ? MuzixColors.warmAmber : Colors.white54,
+              ),
+              child: Text(
+                line.text,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
               ),
             ),
           ),
