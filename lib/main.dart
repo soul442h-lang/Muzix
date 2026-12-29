@@ -66,7 +66,8 @@ class SpotifyShell extends StatefulWidget {
   State<SpotifyShell> createState() => _SpotifyShellState();
 }
 
-class _SpotifyShellState extends State<SpotifyShell> {
+class _SpotifyShellState extends State<SpotifyShell>
+    with WidgetsBindingObserver {
   final MusicService _musicService = MusicService();
   final LyricsService _lyricsService = LyricsService();
   final AudioPlayer _player = _sharedPlayer;
@@ -93,6 +94,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
 
   // Home Sections & Session History
   List<Song> _lastSessionSongs = [];
+  final List<Song> _currentSessionSongs = [];
   List<Song> _trendingSongs = [];
   List<Song> _madeForYou = [];
   List<Song> _chillMix = [];
@@ -153,6 +155,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     NativeMediaSession.setCommandHandler(_handleNativeMediaCommand);
     unawaited(
       MuzixDiagnostics.record(
@@ -745,10 +748,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
   Future<void> _recordTrackPlay(Song song) async {
     final prefs = await SharedPreferences.getInstance();
     setState(() {
-      _lastSessionSongs.removeWhere((s) => s.id == song.id);
-      _lastSessionSongs.insert(0, song);
-      if (_lastSessionSongs.length > 12) {
-        _lastSessionSongs = _lastSessionSongs.take(12).toList();
+      _currentSessionSongs.removeWhere((s) => s.id == song.id);
+      _currentSessionSongs.insert(0, song);
+      if (_currentSessionSongs.length > 50) {
+        _currentSessionSongs.removeLast();
       }
       _songPlayCounts[song.id] = (_songPlayCounts[song.id] ?? 0) + 1;
       _songTitlesCache[song.id] = '${song.title} • ${song.artist}';
@@ -757,10 +760,6 @@ class _SpotifyShellState extends State<SpotifyShell> {
           (_artistPlayCounts[primaryArtist] ?? 0) + 1;
     });
 
-    await prefs.setStringList(
-      'last_session_v1',
-      _lastSessionSongs.map((s) => jsonEncode(s.toJson())).toList(),
-    );
     await prefs.setString('wrapped_song_counts', jsonEncode(_songPlayCounts));
     await prefs.setString('wrapped_song_titles', jsonEncode(_songTitlesCache));
     await prefs.setString(
@@ -1167,8 +1166,27 @@ class _SpotifyShellState extends State<SpotifyShell> {
     return '$m:$s';
   }
 
+  Future<void> _saveCurrentSessionAsLastSession() async {
+    if (_currentSessionSongs.isEmpty) return;
+    final prefs = _preferences ?? await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      'last_session_v1',
+      _currentSessionSongs.map((song) => jsonEncode(song.toJson())).toList(),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(_saveCurrentSessionAsLastSession());
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_saveCurrentSessionAsLastSession());
     _statsTimer?.cancel();
     unawaited(_persistPlaybackSession());
     for (final subscription in _playerSubscriptions) {
@@ -2577,6 +2595,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
     Color queueAccent = MuzixColors.cobaltBlue;
     String? accentSongId;
     final queueSheetController = DraggableScrollableController();
+    double playerDragOffset = 0;
 
     showModalBottomSheet(
       context: context,
@@ -2633,9 +2652,32 @@ class _SpotifyShellState extends State<SpotifyShell> {
             final midGlow =
                 Color.lerp(queueAccent, Colors.black, 0.72) ?? Colors.black;
 
-            return SizedBox(
-              height: MediaQuery.of(context).size.height * 0.94,
-              child: Stack(
+            return GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onVerticalDragUpdate: (details) {
+                if (details.delta.dy > 0) {
+                  setModalState(() {
+                    playerDragOffset = (playerDragOffset + details.delta.dy)
+                        .clamp(0.0, MediaQuery.of(context).size.height * 0.65);
+                  });
+                }
+              },
+              onVerticalDragEnd: (details) {
+                final threshold = MediaQuery.of(context).size.height * 0.28;
+                final velocity = details.primaryVelocity ?? 0;
+                if (playerDragOffset >= threshold || velocity > 950) {
+                  Navigator.pop(context);
+                } else {
+                  setModalState(() => playerDragOffset = 0);
+                }
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                transform: Matrix4.translationValues(0, playerDragOffset, 0),
+                child: SizedBox(
+                  height: MediaQuery.of(context).size.height * 0.94,
+                  child: Stack(
                 fit: StackFit.expand,
                 children: [
                   Container(
@@ -3238,12 +3280,17 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     ),
                   ),
                 ],
+                  ),
+                ),
               ),
             );
           },
         ),
       ),
-    ).whenComplete(queueSheetController.dispose);
+    ).whenComplete(() {
+      queueSheetController.dispose();
+      unawaited(_saveCurrentSessionAsLastSession());
+    });
   }
 
   Widget _buildLyricsPane(
