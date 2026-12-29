@@ -918,6 +918,16 @@ class _SpotifyShellState extends State<SpotifyShell>
     }
   }
 
+  Future<bool> _hasInternetConnection() async {
+    try {
+      final result = await InternetAddress.lookup('example.com')
+          .timeout(const Duration(seconds: 4));
+      return result.isNotEmpty && result.first.rawAddress.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _loadHomeData() async {
     // Show the last successful Home feed immediately instead of making users
     // wait for all three network searches on every cold start.
@@ -960,6 +970,15 @@ class _SpotifyShellState extends State<SpotifyShell>
       }
     }
 
+    final isOnline = await _hasInternetConnection();
+    if (!isOnline) {
+      if (!mounted) return;
+      setState(() {
+        _homeLoading = false;
+        _homeError = "You're offline";
+      });
+      return;
+    }
     if (mounted) {
       setState(() {
         _homeLoading = !hasCachedFeed;
@@ -1033,6 +1052,15 @@ class _SpotifyShellState extends State<SpotifyShell>
       _hasSearched = true;
       _searchError = null;
     });
+    if (!await _hasInternetConnection()) {
+      if (!mounted || requestId != _searchRequestId) return;
+      setState(() {
+        _searchLoading = false;
+        _searchError = "You're offline";
+        _searchResults = [];
+      });
+      return;
+    }
     // Keep diagnostics local to this request so overlapping searches or home
     // feed requests cannot overwrite the error state for the current query.
     final searchService = MusicService();
@@ -1793,35 +1821,20 @@ class _SpotifyShellState extends State<SpotifyShell>
                   onTap: _openDownloadsScreen,
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    const Icon(Icons.favorite_rounded,
-                        color: MuzixColors.crimsonRed, size: 21),
-                    const SizedBox(width: 9),
-                    const Expanded(child: Text('Liked Songs', style: TextStyle(
-                      fontSize: 19, fontWeight: FontWeight.bold,
-                    ))),
-                    Text('${likedSongs.length}',
+                Material(
+                  color: _cardColor,
+                  borderRadius: BorderRadius.circular(14),
+                  child: ListTile(
+                    leading: const Icon(Icons.favorite_rounded,
+                        color: MuzixColors.crimsonRed, size: 25),
+                    title: const Text('Liked Songs',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    subtitle: Text('${likedSongs.length} songs',
                         style: const TextStyle(color: Colors.white54)),
-                    if (likedSongs.isNotEmpty)
-                      IconButton(
-                        tooltip: 'Play liked songs',
-                        icon: const Icon(Icons.play_circle_fill,
-                            color: MuzixColors.cobaltBlue, size: 30),
-                        onPressed: () => _playFromList(likedSongs, 0),
-                      ),
-                  ],
+                    trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+                    onTap: () => _openSongCollection('Liked Songs', likedSongs),
+                  ),
                 ),
-                const SizedBox(height: 4),
-                if (likedSongs.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 22),
-                    child: Text('Songs you like will appear here.',
-                        style: TextStyle(color: Colors.white60)),
-                  )
-                else
-                  ...List.generate(likedSongs.length,
-                      (index) => _buildSongTile(likedSongs, index)),
                 const SizedBox(height: 18),
                 Row(
                   children: [
@@ -1908,7 +1921,12 @@ class _SpotifyShellState extends State<SpotifyShell>
                 ),
               ),
               Expanded(
-                child: ListView.builder(
+                child: songs.isEmpty
+                    ? const Center(
+                        child: Text('No songs here yet.',
+                          style: TextStyle(color: Colors.white60)),
+                      )
+                    : ListView.builder(
                   itemCount: songs.length,
                   itemBuilder: (_, index) => ListTile(
                     leading: _albumImage(songs[index].imageUrl, 48),
