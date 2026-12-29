@@ -2828,7 +2828,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                                       },
                                       () {
                                         loadedLyricsSongId = null;
-                                        setModalState(() => loadingLyrics = true);
+                                        setModalState(() => loadingLyrics = false);
                                       },
                                     ),
                                   )
