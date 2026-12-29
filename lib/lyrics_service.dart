@@ -114,7 +114,7 @@ class LyricsService {
     final lines = <LyricLine>[];
     final regex = RegExp(r'\[(\d{2}):(\d{2})[.:](\d{2,3})\](.*)');
 
-    for (final rawLine in lrc.split('\\n')) {
+    for (final rawLine in lrc.split('\n')) {
       final matches = regex.allMatches(rawLine.trim());
       for (final match in matches) {
         final min = int.parse(match.group(1)!);
