@@ -1657,8 +1657,42 @@ class _SpotifyShellState extends State<SpotifyShell> {
   }
 
   // ==================== TAB 3: LIBRARY + MUZIX WRAPPED CARD ====================
+
   Widget _buildLibraryTab() {
-    final displayedList = _savedSongs;
+    final likedSongs = _savedSongs
+        .where((song) => _likedSongIds.contains(song.id))
+        .toList();
+
+    Widget shortcut({
+      required IconData icon,
+      required String title,
+      required VoidCallback onTap,
+    }) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        decoration: BoxDecoration(
+          color: _cardColor,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+          leading: Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: const Color(0xFF292929),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, color: Colors.white, size: 25),
+          ),
+          title: Text(title, style: const TextStyle(
+            color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600,
+          )),
+          trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+          onTap: onTap,
+        ),
+      );
+    }
 
     return SafeArea(
       child: Column(
@@ -1668,10 +1702,8 @@ class _SpotifyShellState extends State<SpotifyShell> {
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
             child: Row(
               children: [
-                const Text(
-                  'Your Library',
-                  style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
-                ),
+                const Text('Your Library',
+                  style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold)),
                 const Spacer(),
                 IconButton(
                   tooltip: 'Downloads',
@@ -1682,115 +1714,128 @@ class _SpotifyShellState extends State<SpotifyShell> {
                   onPressed: _showMuzixWrappedDialog,
                   icon: const Icon(Icons.auto_graph,
                       color: MuzixColors.warmAmber, size: 20),
-                  label: const Text(
-                    'Wrapped',
-                    style: TextStyle(
-                        color: MuzixColors.warmAmber,
-                        fontWeight: FontWeight.bold),
-                  ),
+                  label: const Text('Wrapped', style: TextStyle(
+                    color: MuzixColors.warmAmber, fontWeight: FontWeight.bold,
+                  )),
                 ),
-                if (displayedList.isNotEmpty)
-                  IconButton(
-                    icon: const Icon(Icons.play_circle_fill,
-                        color: MuzixColors.cobaltBlue, size: 34),
-                    onPressed: () => _playFromList(displayedList, 0),
-                  ),
               ],
             ),
           ),
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              gradient: MuzixColors.brandGradient,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
               children: [
-                const Icon(Icons.offline_pin, color: Colors.white, size: 30),
-                const SizedBox(width: 14),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                shortcut(
+                  icon: Icons.queue_music_rounded,
+                  title: 'Now Playing',
+                  onTap: () {
+                    if (_currentSong != null) {
+                      _openFullPlayerSheet();
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Nothing is playing yet.')),
+                      );
+                    }
+                  },
+                ),
+                shortcut(
+                  icon: Icons.history_rounded,
+                  title: 'Last Session',
+                  onTap: () {
+                    if (_lastSessionSongs.isNotEmpty) {
+                      _playFromList(_lastSessionSongs, 0);
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('No previous session found.')),
+                      );
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
+                Row(
                   children: [
-                    const Text(
-                      'Saved & Offline Music',
-                      style:
-                          TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                    ),
-                    Text(
-                      '${_likedSongIds.length} liked • ${_savedSongs.where((s) => s.isDownloaded).length} offline',
-                      style:
-                          const TextStyle(color: Colors.white, fontSize: 13),
+                    const Icon(Icons.favorite_rounded,
+                        color: MuzixColors.crimsonRed, size: 21),
+                    const SizedBox(width: 9),
+                    const Expanded(child: Text('Liked Songs', style: TextStyle(
+                      fontSize: 19, fontWeight: FontWeight.bold,
+                    ))),
+                    Text('${likedSongs.length}',
+                        style: const TextStyle(color: Colors.white54)),
+                    if (likedSongs.isNotEmpty)
+                      IconButton(
+                        tooltip: 'Play liked songs',
+                        icon: const Icon(Icons.play_circle_fill,
+                            color: MuzixColors.cobaltBlue, size: 30),
+                        onPressed: () => _playFromList(likedSongs, 0),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                if (likedSongs.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 22),
+                    child: Text('Songs you like will appear here.',
+                        style: TextStyle(color: Colors.white60)),
+                  )
+                else
+                  ...List.generate(likedSongs.length,
+                      (index) => _buildSongTile(likedSongs, index)),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    const Icon(Icons.queue_music,
+                        color: MuzixColors.cobaltBlue, size: 21),
+                    const SizedBox(width: 9),
+                    const Expanded(child: Text('Playlists', style: TextStyle(
+                      fontSize: 19, fontWeight: FontWeight.bold,
+                    ))),
+                    TextButton.icon(
+                      onPressed: () => _createPlaylist(),
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Create'),
                     ),
                   ],
                 ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: Row(
-              children: [
-                const Expanded(child: Text('Your Playlists', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold))),
-                TextButton.icon(
-                  onPressed: () => _createPlaylist(),
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Create'),
-                ),
-              ],
-            ),
-          ),
-          if (_playlists.isNotEmpty)
-            SizedBox(
-              height: 94,
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                scrollDirection: Axis.horizontal,
-                itemCount: _playlists.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 10),
-                itemBuilder: (_, index) {
-                  final playlist = _playlists[index];
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => _openPlaylist(playlist),
-                    child: Container(
-                      width: 150,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(color: _cardColor, borderRadius: BorderRadius.circular(10)),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(Icons.queue_music, color: MuzixColors.cobaltBlue),
-                          const SizedBox(height: 5),
-                          Text(playlist['name'].toString(), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-                          Text('${_songsInPlaylist(playlist).length} songs', style: const TextStyle(color: Colors.white60, fontSize: 11)),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            )
-          else
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text('Create a playlist to organise your music.', style: TextStyle(color: Colors.white54, fontSize: 12)),
-            ),
-          Expanded(
-            child: displayedList.isEmpty
-                ? const Center(
-                    child: Text(
-                      'Download or heart songs to save them here.',
-                      style: TextStyle(color: Colors.white60),
-                    ),
+                if (_playlists.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Text('Create a playlist to organise your music.',
+                        style: TextStyle(color: Colors.white60)),
                   )
-                : ListView.builder(
-                    padding: const EdgeInsets.only(bottom: 98),
-                    itemCount: displayedList.length,
-                    itemBuilder: (context, index) =>
-                        _buildSongTile(displayedList, index),
-                  ),
+                else
+                  ..._playlists.map((playlist) {
+                    final songs = _songsInPlaylist(playlist);
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 9),
+                      decoration: BoxDecoration(
+                        color: _cardColor,
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: ListTile(
+                        leading: Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF292929),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.queue_music,
+                              color: MuzixColors.cobaltBlue),
+                        ),
+                        title: Text(playlist['name'].toString(),
+                            maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text('${songs.length} songs',
+                            style: const TextStyle(color: Colors.white60)),
+                        trailing: const Icon(Icons.chevron_right,
+                            color: Colors.white54),
+                        onTap: () => _openPlaylist(playlist),
+                      ),
+                    );
+                  }),
+              ],
+            ),
           ),
         ],
       ),
@@ -2464,6 +2509,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
       context: context,
       isScrollControlled: true,
       enableDrag: false,
+      isDismissible: false,
       backgroundColor: Colors.transparent,
       builder: (context) => StatefulBuilder(
         builder: (context, setModalState) => StreamBuilder<Duration>(
@@ -2861,6 +2907,7 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     initialChildSize: 0.085,
                     minChildSize: 0.085,
                     maxChildSize: 0.62,
+                    shouldCloseOnMinExtent: false,
                     snap: true,
                     snapSizes: const [0.085, 0.62],
                     builder: (sheetContext, scrollController) => ClipRRect(
