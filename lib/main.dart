@@ -1623,17 +1623,29 @@ class _SpotifyShellState extends State<SpotifyShell>
                                   Icon(_searchError == null ? Icons.search_off : Icons.cloud_off,
                                       color: Colors.white54, size: 42),
                                   const SizedBox(height: 12),
-                                  Text(_searchError ?? 'No songs found. Try another search.',
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(color: Colors.white70)),
-                                  if (_searchError != null) ...[
-                                    const SizedBox(height: 12),
-                                    ElevatedButton.icon(
-                                      onPressed: () => _performSearch(_searchController.text),
-                                      icon: const Icon(Icons.refresh),
-                                      label: const Text('Retry'),
-                                    ),
-                                  ],
+                                  Text(
+                                     _searchError != null ? "You're offline" : 'No songs found. Try another search.',
+                                     textAlign: TextAlign.center,
+                                     style: const TextStyle(color: Colors.white70)),
+                                   if (_searchError != null) ...[
+                                     const SizedBox(height: 12),
+                                     Wrap(
+                                       alignment: WrapAlignment.center,
+                                       spacing: 10,
+                                       children: [
+                                         OutlinedButton.icon(
+                                           onPressed: () => _performSearch(_searchController.text),
+                                           icon: const Icon(Icons.refresh),
+                                           label: const Text('Retry'),
+                                         ),
+                                         FilledButton.icon(
+                                           onPressed: _openDownloadsScreen,
+                                           icon: const Icon(Icons.download_for_offline),
+                                           label: const Text('Go to Downloads'),
+                                         ),
+                                       ],
+                                     ),
+                                   ],
                                 ],
                               ),
                             ),
