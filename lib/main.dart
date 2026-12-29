@@ -1231,6 +1231,7 @@ class _SpotifyShellState extends State<SpotifyShell>
     }
     _playerSubscriptions.clear();
     _searchController.dispose();
+    _downloadRevision.dispose();
     super.dispose();
   }
 
@@ -2494,9 +2495,13 @@ class _SpotifyShellState extends State<SpotifyShell>
               valueListenable: _downloadRevision,
               builder: (context, revision, _) {
                 final active = _activeDownloadSongs.values.toList();
+                final completed = _savedSongs
+                    .where((song) =>
+                        _getLocalPath(song.id) != null || song.isDownloaded)
+                    .toList();
                 final visible = <Song>[
                   ...active,
-                  ...downloads.where((song) =>
+                  ...completed.where((song) =>
                       !_activeDownloadSongs.containsKey(song.id)),
                 ];
                 if (visible.isEmpty) {
