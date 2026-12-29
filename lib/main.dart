@@ -495,16 +495,12 @@ class _SpotifyShellState extends State<SpotifyShell> {
       }
     }
 
-    if (storedLikedIds != null) {
-      _likedSongIds
-        ..clear()
-        ..addAll(storedLikedIds);
-    } else {
-      // One-time migration: older versions stored liked and downloaded songs together.
-      _likedSongIds
-        ..clear()
-        ..addAll(loadedSaved.map((song) => song.id));
-      await prefs.setStringList('liked_song_ids_v1', _likedSongIds.toList());
+    _likedSongIds
+      ..clear()
+      ..addAll(storedLikedIds ?? const <String>[]);
+    if (storedLikedIds == null) {
+      // Downloaded/saved tracks must not automatically become liked tracks.
+      await prefs.setStringList('liked_song_ids_v1', const <String>[]);
     }
 
     if (mounted) {
@@ -1371,16 +1367,26 @@ class _SpotifyShellState extends State<SpotifyShell> {
                     children: [
                       const Icon(Icons.cloud_off, color: Colors.white54, size: 34),
                       const SizedBox(height: 12),
-                      Text(
-                        _homeError!,
+                      const Text("You're offline",
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white70),
-                      ),
+                        style: TextStyle(color: Colors.white, fontSize: 18,
+                          fontWeight: FontWeight.bold)),
                       const SizedBox(height: 14),
-                      OutlinedButton.icon(
-                        onPressed: _loadHomeData,
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('RETRY'),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 10,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: _loadHomeData,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Retry'),
+                          ),
+                          FilledButton.icon(
+                            onPressed: _openDownloadsScreen,
+                            icon: const Icon(Icons.download_for_offline),
+                            label: const Text('Go to Downloads'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -1743,13 +1749,18 @@ class _SpotifyShellState extends State<SpotifyShell> {
                   title: 'Last Session',
                   onTap: () {
                     if (_lastSessionSongs.isNotEmpty) {
-                      _playFromList(_lastSessionSongs, 0);
+                      _openSongCollection('Last Session', _lastSessionSongs);
                     } else {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('No previous session found.')),
                       );
                     }
                   },
+                ),
+                shortcut(
+                  icon: Icons.download_for_offline_outlined,
+                  title: 'Downloads',
+                  onTap: _openDownloadsScreen,
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -1838,6 +1849,68 @@ class _SpotifyShellState extends State<SpotifyShell> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  void _openSongCollection(String title, List<Song> songs) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _cardColor,
+      builder: (sheetContext) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(sheetContext).size.height * 0.72,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 16, 12, 12),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(title, style: const TextStyle(
+                      fontSize: 21, fontWeight: FontWeight.bold,
+                    ))),
+                    IconButton(
+                      onPressed: () => Navigator.pop(sheetContext),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: songs.length,
+                  itemBuilder: (_, index) => ListTile(
+                    leading: _albumImage(songs[index].imageUrl, 48),
+                    title: Text(songs[index].title, maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                    subtitle: Text(songs[index].artist, maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      _playFromList(songs, index);
+                    },
+                  ),
+                ),
+              ),
+              if (songs.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        Navigator.pop(sheetContext);
+                        _playFromList(songs, 0);
+                      },
+                      icon: const Icon(Icons.play_arrow),
+                      label: const Text('PLAY ALL'),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -2620,23 +2693,36 @@ class _SpotifyShellState extends State<SpotifyShell> {
                                               showLyricsView = !showLyricsView;
                                             }),
                                           ),
-                                          IconButton(
-                                            tooltip: isDownloaded
-                                                ? 'Downloaded'
-                                                : 'Download',
-                                            icon: Icon(
-                                              isDownloaded
-                                                  ? Icons.check_circle
-                                                  : Icons.download_for_offline_outlined,
-                                              color: isDownloaded
-                                                  ? queueAccent
-                                                  : Colors.white,
+                                          if (_downloadingIds.contains(song.id))
+                                            SizedBox(
+                                              width: 24,
+                                              height: 24,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2.4,
+                                                value: (_downloadProgress[song.id] ?? -1) < 0
+                                                    ? null
+                                                    : _downloadProgress[song.id],
+                                                color: MuzixColors.cobaltBlue,
+                                              ),
+                                            )
+                                          else
+                                            IconButton(
+                                              tooltip: isDownloaded ? 'Downloaded' : 'Download',
+                                              icon: Icon(
+                                                isDownloaded
+                                                    ? Icons.check_circle
+                                                    : Icons.download_for_offline_outlined,
+                                                color: isDownloaded
+                                                    ? MuzixColors.cobaltBlue
+                                                    : Colors.white,
+                                              ),
+                                              onPressed: isDownloaded ? null : () async {
+                                                final task = _downloadSong(song);
+                                                setModalState(() {});
+                                                await task;
+                                                if (context.mounted) setModalState(() {});
+                                              },
                                             ),
-                                            onPressed: () async {
-                                              await _downloadSong(song);
-                                              setModalState(() {});
-                                            },
-                                          ),
                                         ],
                                       ),
                                     ],
@@ -2915,10 +3001,10 @@ class _SpotifyShellState extends State<SpotifyShell> {
                         top: Radius.circular(25),
                       ),
                       child: BackdropFilter(
-                        filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+                        filter: ui.ImageFilter.blur(sigmaX: 34, sigmaY: 34),
                         child: Container(
                           decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.88),
+                            color: Colors.black.withValues(alpha: 0.70),
                             border: Border(
                               top: BorderSide(
                                 color: queueAccent.withValues(alpha: 0.28),
