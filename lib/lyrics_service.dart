@@ -23,8 +23,8 @@ class LyricsService {
 
   Future<LyricsResult> fetchLyrics(String title, String artist) async {
     final cleanTitle = title
-        .replaceAll(RegExp(r'\\s*\\([^)]*\\)'), '')
-        .replaceAll(RegExp(r'\\s*\\[[^]]*\\]'), '')
+        .replaceAll(RegExp(r'\s*\([^)]*\)'), '')
+        .replaceAll(RegExp(r'\s*\[[^]]*\]'), '')
         .trim();
     final primaryArtist = artist.split(',').first.trim();
     final key = '${cleanTitle.toLowerCase()}::${primaryArtist.toLowerCase()}';
@@ -112,7 +112,7 @@ class LyricsService {
   List<LyricLine> _parseLrc(String lrc) {
     if (lrc.trim().isEmpty) return [];
     final lines = <LyricLine>[];
-    final regex = RegExp(r'\\[(\\d{2}):(\\d{2})[.:](\\d{2,3})\\](.*)');
+    final regex = RegExp(r'\[(\d{2}):(\d{2})[.:](\d{2,3})\](.*)');
 
     for (final rawLine in lrc.split('\\n')) {
       final matches = regex.allMatches(rawLine.trim());
