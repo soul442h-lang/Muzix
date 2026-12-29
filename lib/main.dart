@@ -2826,6 +2826,10 @@ class _SpotifyShellState extends State<SpotifyShell>
                                           );
                                         });
                                       },
+                                      () {
+                                        loadedLyricsSongId = null;
+                                        setModalState(() => loadingLyrics = true);
+                                      },
                                     ),
                                   )
                                 else
@@ -3349,6 +3353,7 @@ class _SpotifyShellState extends State<SpotifyShell>
     void Function(void Function()) setModalState,
     ScrollController scrollController,
     void Function(int) onActiveIndexChanged,
+    VoidCallback onRetry,
   ) {
     if (loading) {
       return const Center(
@@ -3356,10 +3361,27 @@ class _SpotifyShellState extends State<SpotifyShell>
       );
     }
     if (data == null || !data.hasAny) {
-      return const Center(
-        child: Text(
-          'No synced lyrics found for this song.',
-          style: TextStyle(color: Colors.white60, fontSize: 15),
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.lyrics_outlined, color: Colors.white54, size: 36),
+              const SizedBox(height: 12),
+              const Text(
+                'Lyrics are unavailable right now.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white70, fontSize: 15),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry lyrics'),
+              ),
+            ],
+          ),
         ),
       );
     }
