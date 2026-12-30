@@ -2989,7 +2989,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                                                         if (index < 0) return;
                                                         WidgetsBinding.instance.addPostFrameCallback((_) {
                                                           if (!lyricsScrollController.hasClients) return;
-                                                          final target = (index * 56.0 + 28.0 -
+                                                          final target = (index * 88.0 + 44.0 -
                                                                   lyricsScrollController.position.viewportDimension * 0.50)
                                                               .clamp(0.0, lyricsScrollController.position.maxScrollExtent);
                                                           lyricsScrollController.animateTo(
@@ -3580,45 +3580,48 @@ class _SpotifyShellState extends State<SpotifyShell>
       }
     }
     onActiveIndexChanged(activeIdx);
-    return ListView.builder(
-      controller: scrollController,
-      itemExtent: 56,
-      padding: EdgeInsets.symmetric(
-        vertical: MediaQuery.of(context).size.height * 0.36,
-        horizontal: 18,
-      ),
-      itemCount: data.syncedLines.length,
-      itemBuilder: (context, index) {
-        final line = data.syncedLines[index];
-        final isActive = index == activeIdx;
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => _player.seek(line.timestamp),
-          child: Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 260),
-              curve: Curves.easeInOut,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-              decoration: const BoxDecoration(),
-              child: AnimatedDefaultTextStyle(
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeInOut,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: isActive ? 23 : 16,
-                  height: 1.35,
-                  fontWeight: isActive ? FontWeight.w900 : FontWeight.w600,
-                  color: isActive ? Colors.white : Colors.white38,
-                ),
-                child: Text(
-                  line.text,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Keep the first and last lyric centred when they become active.
+        final verticalInset = constraints.maxHeight * 0.5;
+        return ListView.builder(
+          controller: scrollController,
+          itemExtent: 88,
+          padding: EdgeInsets.symmetric(
+            vertical: verticalInset,
+            horizontal: 18,
+          ),
+          itemCount: data.syncedLines.length,
+          itemBuilder: (context, index) {
+            final line = data.syncedLines[index];
+            final isActive = index == activeIdx;
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _player.seek(line.timestamp),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  child: AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeInOut,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: isActive ? 22 : 16,
+                      height: 1.2,
+                      fontWeight: isActive ? FontWeight.w900 : FontWeight.w600,
+                      color: isActive ? Colors.white : Colors.white38,
+                    ),
+                    child: Text(
+                      line.text,
+                      maxLines: 2,
+                      overflow: TextOverflow.clip,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
