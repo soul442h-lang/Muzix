@@ -2989,8 +2989,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                                                         if (index < 0) return;
                                                         WidgetsBinding.instance.addPostFrameCallback((_) {
                                                           if (!lyricsScrollController.hasClients) return;
-                                                          final target = (index * 88.0 + 44.0 -
-                                                                  lyricsScrollController.position.viewportDimension * 0.50)
+                                                          final target = (index * 88.0 + 44.0)
                                                               .clamp(0.0, lyricsScrollController.position.maxScrollExtent);
                                                           lyricsScrollController.animateTo(
                                                             target,
