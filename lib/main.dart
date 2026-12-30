@@ -126,7 +126,6 @@ class _SpotifyShellState extends State<SpotifyShell>
   bool _notificationPermissionAttempted = false;
   final List<StreamSubscription<dynamic>> _playerSubscriptions = [];
   DateTime _lastPositionUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
-  Future<ui.Image>? _homeHeaderIconFuture;
 
   // Active Queue & Player State
   List<Song> _queue = [];
@@ -151,49 +150,6 @@ class _SpotifyShellState extends State<SpotifyShell>
 
   Color get _cardColor =>
       _amoledBlack ? const Color(0xFF141418) : const Color(0xFF222228);
-
-  Future<ui.Image> _loadHomeHeaderIcon() async {
-    final asset = await rootBundle.load('assets/icon.png');
-    final codec = await ui.instantiateImageCodec(asset.buffer.asUint8List());
-    final frame = await codec.getNextFrame();
-    final source = frame.image;
-    final raw = await source.toByteData(format: ui.ImageByteFormat.rawRgba);
-    if (raw == null) return source;
-    final pixels = raw.buffer.asUint8List();
-    for (var i = 0; i < pixels.length; i += 4) {
-      final red = pixels[i];
-      final green = pixels[i + 1];
-      final blue = pixels[i + 2];
-      final brightest = red > green
-          ? (red > blue ? red : blue)
-          : (green > blue ? green : blue);
-      final darkest = red < green
-          ? (red < blue ? red : blue)
-          : (green < blue ? green : blue);
-      // Make the mark monochrome: the near-white source background becomes
-      // black, while the music-note artwork becomes white.
-      if (darkest >= 232 && brightest - darkest <= 22) {
-        pixels[i] = 0;
-        pixels[i + 1] = 0;
-        pixels[i + 2] = 0;
-      } else if (pixels[i + 3] > 0) {
-        pixels[i] = 255;
-        pixels[i + 1] = 255;
-        pixels[i + 2] = 255;
-      }
-    }
-    final completer = Completer<ui.Image>();
-    ui.decodeImageFromPixels(
-      pixels,
-      source.width,
-      source.height,
-      ui.PixelFormat.rgba8888,
-      completer.complete,
-    );
-    source.dispose();
-    codec.dispose();
-    return completer.future;
-  }
 
   @override
   void initState() {
@@ -1353,17 +1309,9 @@ class _SpotifyShellState extends State<SpotifyShell>
                   clipBehavior: Clip.antiAlias,
                   child: Padding(
                     padding: const EdgeInsets.all(3),
-                    child: FutureBuilder<ui.Image>(
-                      future: _homeHeaderIconFuture ??= _loadHomeHeaderIcon(),
-                      builder: (context, snapshot) {
-                        if (!snapshot.hasData) {
-                          return const SizedBox.expand();
-                        }
-                        return RawImage(
-                          image: snapshot.data,
-                          fit: BoxFit.contain,
-                        );
-                      },
+                    child: Image.asset(
+                      'assets/icon.png',
+                      fit: BoxFit.contain,
                     ),
                   ),
                 ),
@@ -2416,9 +2364,20 @@ class _SpotifyShellState extends State<SpotifyShell>
                     ),
                   ),
                   IconButton(
+                    tooltip: _isLiked(song) ? 'Unlike' : 'Like',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(width: 28, height: 40),
+                    icon: Icon(
+                      _isLiked(song) ? Icons.favorite : Icons.favorite_border,
+                      color: _isLiked(song) ? MuzixColors.crimsonRed : Colors.white70,
+                      size: 21,
+                    ),
+                    onPressed: () => _toggleLike(song),
+                  ),
+                  IconButton(
                     tooltip: 'Previous track',
                     padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(width: 32, height: 40),
+                    constraints: const BoxConstraints.tightFor(width: 28, height: 40),
                     icon: const Icon(Icons.skip_previous_rounded,
                         color: Colors.white70, size: 22),
                     onPressed: () async {
@@ -2431,20 +2390,9 @@ class _SpotifyShellState extends State<SpotifyShell>
                       }
                     },
                   ),
-                  IconButton(
-                      tooltip: _isLiked(song) ? 'Unlike' : 'Like',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(width: 32, height: 40),
-                      icon: Icon(
-                        _isLiked(song) ? Icons.favorite : Icons.favorite_border,
-                        color: _isLiked(song) ? MuzixColors.crimsonRed : Colors.white70,
-                        size: 21,
-                      ),
-                      onPressed: () => _toggleLike(song),
-                    ),
                   if (_isBuffering)
                     const SizedBox(
-                      width: 32,
+                      width: 28,
                       height: 40,
                       child: Center(child: MuzixLoader(size: 24)),
                     )
@@ -2452,7 +2400,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                     IconButton(
                       tooltip: _isPlaying ? 'Pause' : 'Play',
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(width: 32, height: 40),
+                      constraints: const BoxConstraints.tightFor(width: 28, height: 40),
                       icon: Icon(
                         _isPlaying ? Icons.pause : Icons.play_arrow,
                         color: MuzixColors.cobaltBlue,
@@ -2465,7 +2413,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                   IconButton(
                       tooltip: 'Next track',
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(width: 32, height: 40),
+                      constraints: const BoxConstraints.tightFor(width: 28, height: 40),
                       icon: const Icon(Icons.skip_next_rounded,
                           color: Colors.white70, size: 22),
                       onPressed: () {
@@ -2486,7 +2434,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                     ),
                     constraints: const BoxConstraints(minWidth: 190, maxWidth: 220),
                     child: const SizedBox(
-                      width: 32,
+                      width: 28,
                       height: 40,
                       child: Center(
                         child: Icon(Icons.more_vert, color: Colors.white70, size: 22),
