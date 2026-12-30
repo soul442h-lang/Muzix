@@ -2900,101 +2900,176 @@ class _SpotifyShellState extends State<SpotifyShell>
                                     ],
                                   ),
                                 ),
-                                const SizedBox(height: 8),
-                                if (showLyricsView)
-                                  SizedBox(
-                                    width: artworkSize,
-                                    height: artworkSize,
-                                    child: _buildLyricsPane(
-                                      loadingLyrics,
-                                      lyricsData,
-                                      pos,
-                                      setModalState,
-                                      lyricsScrollController,
-                                      (index) {
-                                        if (index == lastActiveLyricsIndex) return;
-                                        lastActiveLyricsIndex = index;
-                                        if (index < 0) return;
-                                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                                          if (!lyricsScrollController.hasClients) return;
-                                          final target = (index * 56.0 + 28.0 -
-                                                  lyricsScrollController.position.viewportDimension * 0.50)
-                                              .clamp(0.0, lyricsScrollController.position.maxScrollExtent);
-                                          lyricsScrollController.animateTo(
-                                            target,
-                                            duration: const Duration(milliseconds: 420),
-                                            curve: Curves.easeInOutCubic,
-                                          );
-                                        });
-                                      },
-                                      () {
-                                        loadedLyricsSongId = null;
-                                        setModalState(() => loadingLyrics = false);
-                                      },
-                                    ),
-                                  )
-                                else
-                                  SizedBox(
-                                    width: artworkSize,
-                                    height: artworkSize,
-                                    child: GestureDetector(
-                                      onDoubleTap: () async {
-                                        await _toggleLike(song);
-                                        setModalState(() {});
-                                      },
-                                      onHorizontalDragEnd: (details) async {
-                                        if (!_coverSwipeGestures) return;
-                                        final velocity =
-                                            details.primaryVelocity ?? 0;
-                                        if (velocity < -250 && _player.hasNext) {
-                                          await _player.seekToNext();
-                                        } else if (velocity > 250 &&
-                                            _player.hasPrevious) {
-                                          await _player.seekToPrevious();
-                                        }
-                                        setModalState(() {});
-                                      },
-                                      onVerticalDragUpdate: (details) async {
-                                        if (!_coverVerticalVolume) return;
-                                        _currentVolume = (_currentVolume -
-                                                details.delta.dy * 0.005)
-                                            .clamp(0.0, 1.0)
-                                            .toDouble();
-                                        await _player.setVolume(_currentVolume);
-                                      },
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(24),
-                                        child: _albumImage(
-                                          song.imageUrl,
-                                          artworkSize,
-                                        ),
+                                Expanded(
+                                  child: AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 420),
+                                    reverseDuration: const Duration(milliseconds: 320),
+                                    switchInCurve: Curves.easeOutCubic,
+                                    switchOutCurve: Curves.easeInCubic,
+                                    transitionBuilder: (child, animation) =>
+                                        FadeTransition(
+                                      opacity: animation,
+                                      child: SlideTransition(
+                                        position: Tween<Offset>(
+                                          begin: const Offset(0, 0.035),
+                                          end: Offset.zero,
+                                        ).animate(animation),
+                                        child: child,
                                       ),
                                     ),
-                                  ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  song.title,
-                                  textAlign: TextAlign.center,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 25,
-                                    fontWeight: FontWeight.w800,
+                                    child: showLyricsView
+                                        ? Column(
+                                            key: const ValueKey('full-lyrics-view'),
+                                            children: [
+                                              Padding(
+                                                padding: const EdgeInsets.fromLTRB(2, 4, 2, 14),
+                                                child: Row(
+                                                  children: [
+                                                    ClipRRect(
+                                                      borderRadius: BorderRadius.circular(7),
+                                                      child: _albumImage(song.imageUrl, 44),
+                                                    ),
+                                                    const SizedBox(width: 12),
+                                                    Expanded(
+                                                      child: Column(
+                                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                                        children: [
+                                                          Text(
+                                                            song.title,
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: const TextStyle(
+                                                              color: Colors.white,
+                                                              fontSize: 15,
+                                                              fontWeight: FontWeight.w800,
+                                                            ),
+                                                          ),
+                                                          const SizedBox(height: 2),
+                                                          Text(
+                                                            song.artist,
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: const TextStyle(
+                                                              color: Colors.white70,
+                                                              fontSize: 12,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                    IconButton(
+                                                      tooltip: 'Close lyrics',
+                                                      visualDensity: VisualDensity.compact,
+                                                      icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                                                      onPressed: () => setModalState(() {
+                                                        showLyricsView = false;
+                                                      }),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              Expanded(
+                                                child: AnimatedSwitcher(
+                                                  duration: const Duration(milliseconds: 240),
+                                                  child: SizedBox.expand(
+                                                    key: ValueKey(loadingLyrics
+                                                        ? 'lyrics-loading'
+                                                        : (lyricsData?.hasAny == true
+                                                            ? 'lyrics-loaded-${song.id}'
+                                                            : 'lyrics-empty')),
+                                                    child: _buildLyricsPane(
+                                                      loadingLyrics,
+                                                      lyricsData,
+                                                      pos,
+                                                      setModalState,
+                                                      lyricsScrollController,
+                                                      (index) {
+                                                        if (index == lastActiveLyricsIndex) return;
+                                                        lastActiveLyricsIndex = index;
+                                                        if (index < 0) return;
+                                                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                                                          if (!lyricsScrollController.hasClients) return;
+                                                          final target = (index * 88.0 + 44.0)
+                                                              .clamp(0.0, lyricsScrollController.position.maxScrollExtent);
+                                                          lyricsScrollController.animateTo(
+                                                            target,
+                                                            duration: const Duration(milliseconds: 460),
+                                                            curve: Curves.easeInOutCubic,
+                                                          );
+                                                        });
+                                                      },
+                                                      () {
+                                                        loadedLyricsSongId = null;
+                                                        setModalState(() => loadingLyrics = false);
+                                                      },
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : Column(
+                                            key: const ValueKey('artwork-player-view'),
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            children: [
+                                              SizedBox(
+                                                width: artworkSize,
+                                                height: artworkSize,
+                                                child: GestureDetector(
+                                                  onDoubleTap: () async {
+                                                    await _toggleLike(song);
+                                                    setModalState(() {});
+                                                  },
+                                                  onHorizontalDragEnd: (details) async {
+                                                    if (!_coverSwipeGestures) return;
+                                                    final velocity = details.primaryVelocity ?? 0;
+                                                    if (velocity < -250 && _player.hasNext) {
+                                                      await _player.seekToNext();
+                                                    } else if (velocity > 250 && _player.hasPrevious) {
+                                                      await _player.seekToPrevious();
+                                                    }
+                                                    setModalState(() {});
+                                                  },
+                                                  onVerticalDragUpdate: (details) async {
+                                                    if (!_coverVerticalVolume) return;
+                                                    _currentVolume = (_currentVolume - details.delta.dy * 0.005)
+                                                        .clamp(0.0, 1.0)
+                                                        .toDouble();
+                                                    await _player.setVolume(_currentVolume);
+                                                  },
+                                                  child: ClipRRect(
+                                                    borderRadius: BorderRadius.circular(24),
+                                                    child: _albumImage(song.imageUrl, artworkSize),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 20),
+                                              Text(
+                                                song.title,
+                                                textAlign: TextAlign.center,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 25,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                song.artist,
+                                                textAlign: TextAlign.center,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  color: Colors.white70,
+                                                  fontSize: 15,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                   ),
                                 ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  song.artist,
-                                  textAlign: TextAlign.center,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 15,
-                                  ),
-                                ),
-                                const Spacer(),
                                 SliderTheme(
                                   data: SliderTheme.of(context).copyWith(
                                     thumbShape: const RoundSliderThumbShape(
@@ -3504,50 +3579,48 @@ class _SpotifyShellState extends State<SpotifyShell>
       }
     }
     onActiveIndexChanged(activeIdx);
-    return ListView.builder(
-      controller: scrollController,
-      itemExtent: 56,
-      padding: EdgeInsets.symmetric(
-        vertical: MediaQuery.of(context).size.height * 0.30,
-        horizontal: 20,
-      ),
-      itemCount: data.syncedLines.length,
-      itemBuilder: (context, index) {
-        final line = data.syncedLines[index];
-        final isActive = index == activeIdx;
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => _player.seek(line.timestamp),
-          child: Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 260),
-              curve: Curves.easeInOut,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-              decoration: BoxDecoration(
-                color: isActive
-                    ? MuzixColors.warmAmber.withValues(alpha: 0.18)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: AnimatedDefaultTextStyle(
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeInOut,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: isActive ? 23 : 16,
-                  height: 1.35,
-                  fontWeight: isActive ? FontWeight.w900 : FontWeight.w600,
-                  color: isActive ? MuzixColors.warmAmber : Colors.white54,
-                ),
-                child: Text(
-                  line.text,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Keep the first and last lyric centred when they become active.
+        final verticalInset = constraints.maxHeight * 0.5;
+        return ListView.builder(
+          controller: scrollController,
+          itemExtent: 88,
+          padding: EdgeInsets.symmetric(
+            vertical: verticalInset,
+            horizontal: 18,
           ),
+          itemCount: data.syncedLines.length,
+          itemBuilder: (context, index) {
+            final line = data.syncedLines[index];
+            final isActive = index == activeIdx;
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _player.seek(line.timestamp),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  child: AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeInOut,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: isActive ? 22 : 16,
+                      height: 1.2,
+                      fontWeight: isActive ? FontWeight.w900 : FontWeight.w600,
+                      color: isActive ? Colors.white : Colors.white38,
+                    ),
+                    child: Text(
+                      line.text,
+                      maxLines: 2,
+                      overflow: TextOverflow.clip,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
         );
       },
     );
