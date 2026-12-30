@@ -170,12 +170,16 @@ class _SpotifyShellState extends State<SpotifyShell>
       final darkest = red < green
           ? (red < blue ? red : blue)
           : (green < blue ? green : blue);
-      // Replace the near-white paper background only. Keep the watercolor
-      // treble-clef artwork and its colored paint untouched.
+      // Make the mark monochrome: the near-white source background becomes
+      // black, while the music-note artwork becomes white.
       if (darkest >= 232 && brightest - darkest <= 22) {
         pixels[i] = 0;
         pixels[i + 1] = 0;
         pixels[i + 2] = 0;
+      } else if (pixels[i + 3] > 0) {
+        pixels[i] = 255;
+        pixels[i + 1] = 255;
+        pixels[i + 2] = 255;
       }
     }
     final completer = Completer<ui.Image>();
@@ -2382,7 +2386,7 @@ class _SpotifyShellState extends State<SpotifyShell>
           children: [
             Padding(
               padding: EdgeInsets.fromLTRB(
-                  10, _miniDense ? 4 : 8, 6, _miniDense ? 3 : 6),
+                  10, _miniDense ? 4 : 8, 2, _miniDense ? 3 : 6),
               child: Row(
                 children: [
                   ClipRRect(
@@ -2414,7 +2418,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                   IconButton(
                     tooltip: 'Previous track',
                     padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(width: 38, height: 42),
+                    constraints: const BoxConstraints.tightFor(width: 32, height: 40),
                     icon: const Icon(Icons.skip_previous_rounded,
                         color: Colors.white70, size: 22),
                     onPressed: () async {
@@ -2430,7 +2434,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                   IconButton(
                       tooltip: _isLiked(song) ? 'Unlike' : 'Like',
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(width: 38, height: 42),
+                      constraints: const BoxConstraints.tightFor(width: 32, height: 40),
                       icon: Icon(
                         _isLiked(song) ? Icons.favorite : Icons.favorite_border,
                         color: _isLiked(song) ? MuzixColors.crimsonRed : Colors.white70,
@@ -2440,15 +2444,15 @@ class _SpotifyShellState extends State<SpotifyShell>
                     ),
                   if (_isBuffering)
                     const SizedBox(
-                      width: 38,
-                      height: 42,
+                      width: 32,
+                      height: 40,
                       child: Center(child: MuzixLoader(size: 24)),
                     )
                   else
                     IconButton(
                       tooltip: _isPlaying ? 'Pause' : 'Play',
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(width: 38, height: 42),
+                      constraints: const BoxConstraints.tightFor(width: 32, height: 40),
                       icon: Icon(
                         _isPlaying ? Icons.pause : Icons.play_arrow,
                         color: MuzixColors.cobaltBlue,
@@ -2461,7 +2465,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                   IconButton(
                       tooltip: 'Next track',
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(width: 38, height: 42),
+                      constraints: const BoxConstraints.tightFor(width: 32, height: 40),
                       icon: const Icon(Icons.skip_next_rounded,
                           color: Colors.white70, size: 22),
                       onPressed: () {
@@ -2471,7 +2475,17 @@ class _SpotifyShellState extends State<SpotifyShell>
                   PopupMenuButton<String>(
                     tooltip: 'More options',
                     padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(width: 38, height: 42),
+                    constraints: const BoxConstraints.tightFor(width: 32, height: 40),
+                    useRootNavigator: true,
+                    position: PopupMenuPosition.over,
+                    offset: const Offset(0, -10),
+                    color: const Color(0xFF24242B),
+                    elevation: 14,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+                    ),
+                    constraints: const BoxConstraints(minWidth: 190, maxWidth: 220),
                     icon: const Icon(Icons.more_vert, color: Colors.white70, size: 22),
                     onSelected: (value) {
                       if (value == 'download') {
@@ -2848,6 +2862,16 @@ class _SpotifyShellState extends State<SpotifyShell>
                                           ),
                                           PopupMenuButton<String>(
                                             tooltip: 'More options',
+                                            useRootNavigator: true,
+                                            position: PopupMenuPosition.over,
+                                            offset: const Offset(0, -10),
+                                            color: const Color(0xFF24242B),
+                                            elevation: 14,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(12),
+                                              side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
+                                            ),
+                                            constraints: const BoxConstraints(minWidth: 190, maxWidth: 220),
                                             icon: const Icon(Icons.more_vert, color: Colors.white),
                                             onSelected: (value) async {
                                               if (value == 'download') {
@@ -3487,7 +3511,7 @@ class _SpotifyShellState extends State<SpotifyShell>
     }
     int activeIdx = -1;
     for (int i = 0; i < data.syncedLines.length; i++) {
-      if (pos >= data.syncedLines[i].timestamp) {
+      if (pos + const Duration(milliseconds: 180) >= data.syncedLines[i].timestamp) {
         activeIdx = i;
       } else {
         break;
@@ -3509,21 +3533,32 @@ class _SpotifyShellState extends State<SpotifyShell>
           behavior: HitTestBehavior.opaque,
           onTap: () => _player.seek(line.timestamp),
           child: Center(
-            child: AnimatedDefaultTextStyle(
+            child: AnimatedContainer(
               duration: const Duration(milliseconds: 260),
               curve: Curves.easeInOut,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: isActive ? 23 : 16,
-                height: 1.35,
-                fontWeight: isActive ? FontWeight.w900 : FontWeight.w600,
-                color: isActive ? MuzixColors.warmAmber : Colors.white54,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              decoration: BoxDecoration(
+                color: isActive
+                    ? MuzixColors.warmAmber.withValues(alpha: 0.18)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(18),
               ),
-              child: Text(
-                line.text,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+              child: AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeInOut,
                 textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: isActive ? 23 : 16,
+                  height: 1.35,
+                  fontWeight: isActive ? FontWeight.w900 : FontWeight.w600,
+                  color: isActive ? MuzixColors.warmAmber : Colors.white54,
+                ),
+                child: Text(
+                  line.text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                ),
               ),
             ),
           ),
