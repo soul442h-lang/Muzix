@@ -84,8 +84,6 @@ class _SpotifyShellState extends State<SpotifyShell>
   bool _replayOnSkipPrev = true;
   bool _coverSwipeGestures = true;
   bool _coverVerticalVolume = true;
-  bool _miniShowLike = true;
-  bool _miniShowNext = true;
   bool _miniDense = false;
   String _streamQuality = '160kbps';
   int _crossfadeSeconds = 3;
@@ -415,8 +413,6 @@ class _SpotifyShellState extends State<SpotifyShell>
       _replayOnSkipPrev = prefs.getBool('replayOnSkipPrev') ?? true;
       _coverSwipeGestures = prefs.getBool('coverSwipeGestures') ?? true;
       _coverVerticalVolume = prefs.getBool('coverVerticalVolume') ?? true;
-      _miniShowLike = prefs.getBool('miniShowLike') ?? true;
-      _miniShowNext = prefs.getBool('miniShowNext') ?? true;
       _miniDense = prefs.getBool('miniDense') ?? false;
       _streamQuality = prefs.getString('streamQuality') ?? '160kbps';
       _crossfadeSeconds = prefs.getInt('crossfadeSeconds') ?? 3;
@@ -2172,24 +2168,6 @@ class _SpotifyShellState extends State<SpotifyShell>
               _saveSetting('miniDense', v);
             },
           ),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.warmAmber,
-            title: const Text('Show Heart Button on Mini-Player'),
-            value: _miniShowLike,
-            onChanged: (v) {
-              setState(() => _miniShowLike = v);
-              _saveSetting('miniShowLike', v);
-            },
-          ),
-          SwitchListTile(
-            activeThumbColor: MuzixColors.warmAmber,
-            title: const Text('Show Next Button on Mini-Player'),
-            value: _miniShowNext,
-            onChanged: (v) {
-              setState(() => _miniShowNext = v);
-              _saveSetting('miniShowNext', v);
-            },
-          ),
           _sectionHeader('Playback Diagnostics'),
           ListTile(
             leading: const Icon(Icons.bug_report_outlined, color: MuzixColors.warmAmber),
@@ -2406,8 +2384,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                       }
                     },
                   ),
-                  if (_miniShowLike)
-                    IconButton(
+                  IconButton(
                       tooltip: _isLiked(song) ? 'Unlike' : 'Like',
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints.tightFor(width: 38, height: 42),
@@ -2438,8 +2415,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                           ? _player.pause()
                           : _playWithNotificationPermission(),
                     ),
-                  if (_miniShowNext)
-                    IconButton(
+                  IconButton(
                       tooltip: 'Next track',
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints.tightFor(width: 38, height: 42),
