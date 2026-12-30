@@ -126,6 +126,7 @@ class _SpotifyShellState extends State<SpotifyShell>
   bool _notificationPermissionAttempted = false;
   final List<StreamSubscription<dynamic>> _playerSubscriptions = [];
   DateTime _lastPositionUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
+  Future<ui.Image>? _homeHeaderIconFuture;
 
   // Active Queue & Player State
   List<Song> _queue = [];
@@ -150,6 +151,41 @@ class _SpotifyShellState extends State<SpotifyShell>
 
   Color get _cardColor =>
       _amoledBlack ? const Color(0xFF141418) : const Color(0xFF222228);
+
+  Future<ui.Image> _loadHomeHeaderIcon() async {
+    final asset = await rootBundle.load('assets/icon.png');
+    final codec = await ui.instantiateImageCodec(asset.buffer.asUint8List());
+    final frame = await codec.getNextFrame();
+    final source = frame.image;
+    final raw = await source.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (raw == null) return source;
+    final pixels = raw.buffer.asUint8List();
+    for (var i = 0; i < pixels.length; i += 4) {
+      final red = pixels[i];
+      final green = pixels[i + 1];
+      final blue = pixels[i + 2];
+      final brightest = [red, green, blue].reduce((a, b) => a > b ? a : b);
+      final darkest = [red, green, blue].reduce((a, b) => a < b ? a : b);
+      // Replace the near-white paper background only. Keep the watercolor
+      // treble-clef artwork and its colored paint untouched.
+      if (darkest >= 232 && brightest - darkest <= 22) {
+        pixels[i] = 0;
+        pixels[i + 1] = 0;
+        pixels[i + 2] = 0;
+      }
+    }
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      pixels,
+      source.width,
+      source.height,
+      ui.PixelFormat.rgba8888,
+      completer.complete,
+    );
+    source.dispose();
+    codec.dispose();
+    return completer.future;
+  }
 
   @override
   void initState() {
@@ -1309,14 +1345,17 @@ class _SpotifyShellState extends State<SpotifyShell>
                   clipBehavior: Clip.antiAlias,
                   child: Padding(
                     padding: const EdgeInsets.all(3),
-                    child: Image.asset(
-                      'assets/icon.png',
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => const Icon(
-                        Icons.music_note,
-                        color: Colors.white,
-                        size: 20,
-                      ),
+                    child: FutureBuilder<ui.Image>(
+                      future: _homeHeaderIconFuture ??= _loadHomeHeaderIcon(),
+                      builder: (context, snapshot) {
+                        if (!snapshot.hasData) {
+                          return const SizedBox.expand();
+                        }
+                        return RawImage(
+                          image: snapshot.data,
+                          fit: BoxFit.contain,
+                        );
+                      },
                     ),
                   ),
                 ),
