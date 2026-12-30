@@ -164,8 +164,12 @@ class _SpotifyShellState extends State<SpotifyShell>
       final red = pixels[i];
       final green = pixels[i + 1];
       final blue = pixels[i + 2];
-      final brightest = [red, green, blue].reduce((a, b) => a > b ? a : b);
-      final darkest = [red, green, blue].reduce((a, b) => a < b ? a : b);
+      final brightest = red > green
+          ? (red > blue ? red : blue)
+          : (green > blue ? green : blue);
+      final darkest = red < green
+          ? (red < blue ? red : blue)
+          : (green < blue ? green : blue);
       // Replace the near-white paper background only. Keep the watercolor
       // treble-clef artwork and its colored paint untouched.
       if (darkest >= 232 && brightest - darkest <= 22) {
