@@ -21,71 +21,156 @@ class LyricsResult {
 class LyricsService {
   static final Map<String, LyricsResult> _cache = {};
 
-  Future<LyricsResult> fetchLyrics(String title, String artist) async {
-    final cleanTitle = title.split('(').first.split('-').first.trim();
+  Future<LyricsResult> fetchLyrics(
+    String title,
+    String artist, {
+    Duration? duration,
+  }) async {
+    final cleanTitle = title
+        .replaceAll(RegExp(r'\s*\([^)]*\)'), '')
+        .replaceAll(RegExp(r'\s*\[[^]]*\]'), '')
+        .trim();
     final primaryArtist = artist.split(',').first.trim();
-    final key = '${cleanTitle.toLowerCase()}::${primaryArtist.toLowerCase()}';
-
+    final key = '${cleanTitle.toLowerCase()}::${primaryArtist.toLowerCase()}::${duration?.inSeconds ?? 0}';
     if (_cache.containsKey(key)) return _cache[key]!;
 
+    final client = http.Client();
     try {
-      final uri = Uri.parse(
-        'https://lrclib.net/api/search?track_name=${Uri.encodeComponent(cleanTitle)}&artist_name=${Uri.encodeComponent(primaryArtist)}',
-      );
-      final res = await http.get(uri, headers: {
-        'User-Agent': 'MuzixApp/2.0',
-      }).timeout(const Duration(seconds: 7));
+      final headers = {
+        'User-Agent': 'MuzixApp/2.1 (Android)',
+        'Accept': 'application/json',
+      };
+      final exactUri = Uri.https('lrclib.net', '/api/get', {
+        'track_name': cleanTitle,
+        'artist_name': primaryArtist,
+      });
+      final exact = await client.get(exactUri, headers: headers)
+          .timeout(const Duration(seconds: 8));
 
-      if (res.statusCode == 200) {
-        final list = jsonDecode(res.body) as List;
-        if (list.isNotEmpty) {
-          final best = list.firstWhere(
-            (item) =>
-                item['syncedLyrics'] != null &&
-                item['syncedLyrics'].toString().trim().isNotEmpty,
-            orElse: () => list.first,
-          );
-
-          final syncedRaw = best['syncedLyrics']?.toString() ?? '';
-          final plainRaw = best['plainLyrics']?.toString() ?? '';
-          final parsed = _parseLrc(syncedRaw);
-
-          final result = LyricsResult(
-            syncedLines: parsed,
-            plainLyrics: plainRaw,
-          );
-          _cache[key] = result;
-          return result;
+      LyricsResult? result;
+      if (exact.statusCode == 200) {
+        final body = jsonDecode(exact.body);
+        if (body is Map) {
+          final exactDuration = body['duration'];
+          final durationMatches = duration == null ||
+              exactDuration is! num ||
+              (exactDuration - duration.inSeconds).abs() <= 12;
+          if (durationMatches) result = _resultFromMap(body);
         }
       }
-    } catch (_) {}
 
-    // Empty results may be caused by a temporary provider/network failure.
-    // Leave them uncached so a later request can retry.
-    return LyricsResult(syncedLines: [], plainLyrics: '');
+      if (result == null || !result.hasSynced) {
+        final searchUri = Uri.https('lrclib.net', '/api/search', {
+          'track_name': cleanTitle,
+          'artist_name': primaryArtist,
+        });
+        final response = await client.get(searchUri, headers: headers)
+            .timeout(const Duration(seconds: 8));
+
+        if (response.statusCode == 200) {
+          final decoded = jsonDecode(response.body);
+          if (decoded is List) {
+            final candidates = decoded.whereType<Map>().toList();
+            candidates.sort((a, b) => _score(
+              b, cleanTitle, primaryArtist, duration,
+            ).compareTo(_score(a, cleanTitle, primaryArtist, duration)));
+            for (final candidate in candidates) {
+              final candidateDuration = candidate['duration'];
+              if (duration != null &&
+                  candidateDuration is num &&
+                  candidateDuration > 0 &&
+                  (candidateDuration - duration.inSeconds).abs() > 12) {
+                continue;
+              }
+              final candidateResult = _resultFromMap(candidate);
+              if (candidateResult.hasSynced) {
+                result = candidateResult;
+                break;
+              }
+              if ((result == null || !result.hasAny) && candidateResult.hasAny) {
+                result = candidateResult;
+              }
+            }
+          }
+        }
+      }
+
+      final resolved = result ??
+          LyricsResult(syncedLines: const [], plainLyrics: '');
+      if (resolved.hasAny) _cache[key] = resolved;
+      return resolved;
+    } catch (_) {
+      return LyricsResult(syncedLines: const [], plainLyrics: '');
+    } finally {
+      client.close();
+    }
+  }
+
+  int _score(
+    Map<dynamic, dynamic> item,
+    String title,
+    String artist,
+    Duration? duration,
+  ) {
+    final candidateTitle = (item['trackName'] ?? '').toString().toLowerCase().trim();
+    final candidateArtist = (item['artistName'] ?? '').toString().toLowerCase().trim();
+    var score = 0;
+    if (candidateTitle == title.toLowerCase()) score += 8;
+    else if (candidateTitle.contains(title.toLowerCase()) ||
+        title.toLowerCase().contains(candidateTitle)) score += 3;
+    if (candidateArtist == artist.toLowerCase()) score += 6;
+    else if (candidateArtist.contains(artist.toLowerCase())) score += 2;
+    if ((item['syncedLyrics'] ?? '').toString().trim().isNotEmpty) score += 5;
+    if ((item['plainLyrics'] ?? '').toString().trim().isNotEmpty) score += 1;
+    final candidateDuration = item['duration'];
+    if (duration != null && candidateDuration is num && candidateDuration > 0) {
+      final difference = (candidateDuration - duration.inSeconds).abs();
+      if (difference <= 2) score += 8;
+      else if (difference <= 6) score += 5;
+      else if (difference <= 12) score += 1;
+      else score -= 8;
+    }
+    return score;
+  }
+
+  LyricsResult _resultFromMap(Map<dynamic, dynamic> item) {
+    final syncedRaw = (item['syncedLyrics'] ?? '').toString();
+    final plainRaw = (item['plainLyrics'] ?? '').toString();
+    return LyricsResult(
+      syncedLines: _parseLrc(syncedRaw),
+      plainLyrics: plainRaw,
+    );
   }
 
   List<LyricLine> _parseLrc(String lrc) {
     if (lrc.trim().isEmpty) return [];
     final lines = <LyricLine>[];
-    final regex = RegExp(r'\[(\d{2}):(\d{2})\.(\d{2,3})\](.*)');
-
-    for (final rawLine in lrc.split('\n')) {
-      final match = regex.firstMatch(rawLine.trim());
-      if (match != null) {
-        final min = int.parse(match.group(1)!);
-        final sec = int.parse(match.group(2)!);
-        final msStr = match.group(3)!;
-        final ms = msStr.length == 2
-            ? int.parse(msStr) * 10
-            : int.parse(msStr);
-        final text = match.group(4)!.trim();
-        if (text.isNotEmpty) {
-          lines.add(LyricLine(
-            timestamp: Duration(minutes: min, seconds: sec, milliseconds: ms),
-            text: text,
-          ));
-        }
+    final timestampPattern = RegExp(r'^\[(\d{2}):(\d{2})[.:](\d{1,3})\]');
+    for (final rawLine in lrc.split(RegExp(r'\r?\n'))) {
+      var remaining = rawLine.trim();
+      final timestamps = <Duration>[];
+      while (true) {
+        final match = timestampPattern.firstMatch(remaining);
+        if (match == null) break;
+        final minutes = int.parse(match.group(1)!);
+        final seconds = int.parse(match.group(2)!);
+        final fraction = match.group(3)!;
+        final milliseconds = fraction.length == 1
+            ? int.parse(fraction) * 100
+            : fraction.length == 2
+                ? int.parse(fraction) * 10
+                : int.parse(fraction);
+        timestamps.add(Duration(
+          minutes: minutes,
+          seconds: seconds,
+          milliseconds: milliseconds,
+        ));
+        remaining = remaining.substring(match.end);
+      }
+      final text = remaining.trim();
+      if (text.isEmpty) continue;
+      for (final timestamp in timestamps) {
+        lines.add(LyricLine(timestamp: timestamp, text: text));
       }
     }
     lines.sort((a, b) => a.timestamp.compareTo(b.timestamp));
