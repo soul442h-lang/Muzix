@@ -3442,7 +3442,7 @@ class _SpotifyShellState extends State<SpotifyShell>
         ),
       );
     }
-    int activeIdx = 0;
+    int activeIdx = -1;
     for (int i = 0; i < data.syncedLines.length; i++) {
       if (pos >= data.syncedLines[i].timestamp) {
         activeIdx = i;
