@@ -1307,13 +1307,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                     shape: BoxShape.circle,
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: Padding(
-                    padding: const EdgeInsets.all(3),
-                    child: Image.asset(
-                      'assets/icon.png',
-                      fit: BoxFit.contain,
-                    ),
-                  ),
+                  child: Image.asset('assets/icon.png', fit: BoxFit.cover),
                 ),
                 const SizedBox(width: 8),
                 Column(
@@ -2445,9 +2439,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                         final alreadyDownloaded =
                             _getLocalPath(song.id) != null || song.isDownloaded;
                         if (alreadyDownloaded) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Already downloaded')),
-                          );
+                          _showAlreadyDownloadedNotice();
                         } else {
                           _downloadSong(song);
                         }
@@ -2455,16 +2447,32 @@ class _SpotifyShellState extends State<SpotifyShell>
                         _addSongToPlaylist(song);
                       }
                     },
-                    itemBuilder: (_) => const [
+                    itemBuilder: (_) => [
                       PopupMenuItem(
                         value: 'download',
                         child: Row(children: [
-                          Icon(Icons.download_for_offline_outlined),
-                          SizedBox(width: 10),
-                          Text('Download'),
+                          Icon(
+                            _getLocalPath(song.id) != null || song.isDownloaded
+                                ? Icons.download_for_offline
+                                : Icons.download_for_offline_outlined,
+                            color: _getLocalPath(song.id) != null || song.isDownloaded
+                                ? MuzixColors.cobaltBlue
+                                : null,
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            _getLocalPath(song.id) != null || song.isDownloaded
+                                ? 'Downloaded'
+                                : 'Download',
+                            style: TextStyle(
+                              color: _getLocalPath(song.id) != null || song.isDownloaded
+                                  ? MuzixColors.cobaltBlue
+                                  : null,
+                            ),
+                          ),
                         ]),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         value: 'playlist',
                         child: Row(children: [
                           Icon(Icons.playlist_add),
@@ -2495,6 +2503,19 @@ class _SpotifyShellState extends State<SpotifyShell>
   }
 
   // ==================== FULL-SCREEN PLAYER + VISUALIZER + SYNCED LYRICS ====================
+  void _showAlreadyDownloadedNotice() {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Already downloaded'),
+        behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: 2),
+        margin: EdgeInsets.fromLTRB(16, 0, 16, 92),
+      ),
+    );
+  }
+
   void _openDownloadsScreen() {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -2829,9 +2850,7 @@ class _SpotifyShellState extends State<SpotifyShell>
                                             onSelected: (value) async {
                                               if (value == 'download') {
                                                 if (isDownloaded) {
-                                                  ScaffoldMessenger.of(context).showSnackBar(
-                                                    const SnackBar(content: Text('Already downloaded')),
-                                                  );
+                                                  _showAlreadyDownloadedNotice();
                                                 } else {
                                                   final task = _downloadSong(song);
                                                   setModalState(() {});
@@ -2843,16 +2862,30 @@ class _SpotifyShellState extends State<SpotifyShell>
                                                 if (context.mounted) setModalState(() {});
                                               }
                                             },
-                                            itemBuilder: (_) => const [
+                                            itemBuilder: (_) => [
                                               PopupMenuItem(
                                                 value: 'download',
                                                 child: Row(children: [
-                                                  Icon(Icons.download_for_offline_outlined),
-                                                  SizedBox(width: 10),
-                                                  Text('Download'),
+                                                  Icon(
+                                                    isDownloaded
+                                                        ? Icons.download_for_offline
+                                                        : Icons.download_for_offline_outlined,
+                                                    color: isDownloaded
+                                                        ? MuzixColors.cobaltBlue
+                                                        : null,
+                                                  ),
+                                                  const SizedBox(width: 10),
+                                                  Text(
+                                                    isDownloaded ? 'Downloaded' : 'Download',
+                                                    style: TextStyle(
+                                                      color: isDownloaded
+                                                          ? MuzixColors.cobaltBlue
+                                                          : null,
+                                                    ),
+                                                  ),
                                                 ]),
                                               ),
-                                              PopupMenuItem(
+                                              const PopupMenuItem(
                                                 value: 'playlist',
                                                 child: Row(children: [
                                                   Icon(Icons.playlist_add),
