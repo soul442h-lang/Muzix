@@ -2475,7 +2475,6 @@ class _SpotifyShellState extends State<SpotifyShell>
                   PopupMenuButton<String>(
                     tooltip: 'More options',
                     padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(width: 32, height: 40),
                     useRootNavigator: true,
                     position: PopupMenuPosition.over,
                     offset: const Offset(0, -10),
@@ -2486,7 +2485,13 @@ class _SpotifyShellState extends State<SpotifyShell>
                       side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
                     ),
                     constraints: const BoxConstraints(minWidth: 190, maxWidth: 220),
-                    icon: const Icon(Icons.more_vert, color: Colors.white70, size: 22),
+                    child: const SizedBox(
+                      width: 32,
+                      height: 40,
+                      child: Center(
+                        child: Icon(Icons.more_vert, color: Colors.white70, size: 22),
+                      ),
+                    ),
                     onSelected: (value) {
                       if (value == 'download') {
                         final alreadyDownloaded =
