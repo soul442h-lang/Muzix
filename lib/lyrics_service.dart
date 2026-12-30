@@ -50,7 +50,13 @@ class LyricsService {
       LyricsResult? result;
       if (exact.statusCode == 200) {
         final body = jsonDecode(exact.body);
-        if (body is Map) result = _resultFromMap(body);
+        if (body is Map) {
+          final exactDuration = body['duration'];
+          final durationMatches = duration == null ||
+              exactDuration is! num ||
+              (exactDuration - duration.inSeconds).abs() <= 12;
+          if (durationMatches) result = _resultFromMap(body);
+        }
       }
 
       if (result == null || !result.hasSynced) {
@@ -69,6 +75,13 @@ class LyricsService {
               b, cleanTitle, primaryArtist, duration,
             ).compareTo(_score(a, cleanTitle, primaryArtist, duration)));
             for (final candidate in candidates) {
+              final candidateDuration = candidate['duration'];
+              if (duration != null &&
+                  candidateDuration is num &&
+                  candidateDuration > 0 &&
+                  (candidateDuration - duration.inSeconds).abs() > 12) {
+                continue;
+              }
               final candidateResult = _resultFromMap(candidate);
               if (candidateResult.hasSynced) {
                 result = candidateResult;
